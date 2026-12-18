@@ -1,10 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import fs from 'fs';
-import path from 'path';
 import { getEmbedding, askGemini } from '@/services/geminiService';
-
-// Ruta al índice de embeddings
-const INDEX_FILE = path.join(process.cwd(), 'public', 'data', 'bulletin_embeddings.json');
+import { readPublicJson } from '@/utils/publicData';
 
 // Función para calcular la similitud coseno (producto punto para vectores normalizados)
 function calculateCosineSimilarity(vecA: number[], vecB: number[]): number {
@@ -24,17 +20,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'La consulta (query) es requerida y debe ser un texto.' }, { status: 400 });
     }
 
-    // 1. Verificar si existe el archivo de embeddings
-    if (!fs.existsSync(INDEX_FILE)) {
+    // 1. Cargar base de datos vectorial (filesystem local o Cloudflare ASSETS)
+    const chunks = await readPublicJson<any[]>('data/bulletin_embeddings.json', req.url);
+    if (!chunks) {
       return NextResponse.json({
         answer: 'Lo siento, la base de datos de boletines no ha sido inicializada. Por favor, coloca archivos PDF en la carpeta `public/bulletins/` y ejecuta el script `node scripts/index-bulletins.mjs` para poder realizar consultas.',
         sources: []
       });
     }
-
-    // 2. Cargar base de datos vectorial local
-    const indexContent = fs.readFileSync(INDEX_FILE, 'utf8');
-    const chunks: any[] = JSON.parse(indexContent);
 
     if (chunks.length === 0) {
       return NextResponse.json({

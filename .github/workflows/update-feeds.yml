@@ -12,10 +12,8 @@ jobs:
     name: Ping Next.js App for RSS Refresh
     runs-on: ubuntu-latest
     steps:
-      - name: Llama al API de Revalidación de Vercel/Next.js
-        # Asegúrate de colocar tu URL real de Vercel o producción
-        # IMPORTANTE: Reemplaza TU-URL-WEB.com con el dominio si lo configuras para production
-        # O en Vercel puedes definir github secret VERCEL_URL  
+      - name: Llama al API de Revalidación en Cloudflare / Next.js
+        # Asegúrate de colocar tu URL real de producción en Cloudflare (secret PRODUCTION_URL)
         run: |
           URL="${{ secrets.PRODUCTION_URL }}/api/revalidate?secret=${{ secrets.REVALIDATE_SECRET }}"
           # Si no seteaste los secrets, fallará elegantemente o usa el de fallback

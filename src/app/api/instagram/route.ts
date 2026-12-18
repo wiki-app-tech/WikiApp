@@ -1,8 +1,7 @@
 import { NextResponse } from 'next/server';
-import { promises as fs } from 'fs';
-import path from 'path';
 import type { Article, FeedSource } from '@/types';
 import { fetchSingleFeed } from '@/services/rssService';
+import { readPublicJson, tryWritePublicJson } from '@/utils/publicData';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -43,17 +42,15 @@ const ACCOUNT_METADATA: Record<string, { sourceName: string; avatarUrl: string; 
   }
 };
 
-async function getArticlesFromFile(): Promise<{ articles: Article[]; rawData: any }> {
-  const filePath = path.join(process.cwd(), 'public/data/articles.json');
-  const content = await fs.readFile(filePath, 'utf8');
-  const data = JSON.parse(content);
+async function getArticlesFromFile(requestUrl?: string): Promise<{ articles: Article[]; rawData: any }> {
+  const data = (await readPublicJson('data/articles.json', requestUrl)) ?? { articles: [] };
   const articlesList: Article[] = Array.isArray(data) ? data : (data.articles || []);
   return { articles: articlesList, rawData: data };
 }
 
-async function syncInstagramSourcesFromOrigin(force = false): Promise<Article[]> {
+async function syncInstagramSourcesFromOrigin(force = false, requestUrl?: string): Promise<Article[]> {
   const now = Date.now();
-  const { articles, rawData } = await getArticlesFromFile();
+  const { articles, rawData } = await getArticlesFromFile(requestUrl);
 
   if (!force && now - lastOriginIgSyncMs < IG_ORIGIN_SYNC_COOLDOWN_MS) {
     return articles;
@@ -62,9 +59,7 @@ async function syncInstagramSourcesFromOrigin(force = false): Promise<Article[]>
   lastOriginIgSyncMs = now;
 
   try {
-    const feedsPath = path.join(process.cwd(), 'public/data/feeds.json');
-    const feedsRaw = await fs.readFile(feedsPath, 'utf8');
-    const allFeeds: FeedSource[] = JSON.parse(feedsRaw);
+    const allFeeds = (await readPublicJson<FeedSource[]>('data/feeds.json', requestUrl)) ?? [];
     const igFeeds = allFeeds.filter(f => f.type === 'instagram');
 
     if (igFeeds.length === 0) return articles;
@@ -99,12 +94,11 @@ async function syncInstagramSourcesFromOrigin(force = false): Promise<Article[]>
         }
       }
 
-      const filePath = path.join(process.cwd(), 'public/data/articles.json');
       const updatedData = Array.isArray(rawData)
         ? merged
         : { ...rawData, lastUpdated: new Date().toISOString(), articles: merged };
 
-      await fs.writeFile(filePath, JSON.stringify(updatedData, null, 2), 'utf8');
+      await tryWritePublicJson('data/articles.json', updatedData);
       return merged;
     }
   } catch (e) {
@@ -120,7 +114,7 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const force = searchParams.get('force') === '1' || searchParams.get('force') === 'true';
 
-    const articles = await syncInstagramSourcesFromOrigin(force);
+    const articles = await syncInstagramSourcesFromOrigin(force, request.url);
     const instagramArticles = articles
       .filter(a => a.sourceType === 'instagram' || a.sourceId?.startsWith('instagram-') || a.id?.startsWith('ig-'))
       .sort((a, b) => new Date(b.pubDate).getTime() - new Date(a.pubDate).getTime());
@@ -179,8 +173,7 @@ export async function POST(request: Request) {
       username: cleanUsername
     };
 
-    const filePath = path.join(process.cwd(), 'public/data/articles.json');
-    const { articles, rawData } = await getArticlesFromFile();
+    const { articles, rawData } = await getArticlesFromFile(request.url);
 
     // Prepend new article at index 0 (top priority)
     const updatedArticles = [newArticle, ...articles];
@@ -189,7 +182,7 @@ export async function POST(request: Request) {
       ? updatedArticles
       : { ...rawData, lastUpdated: new Date().toISOString(), articles: updatedArticles };
 
-    await fs.writeFile(filePath, JSON.stringify(updatedData, null, 2), 'utf8');
+    await tryWritePublicJson('data/articles.json', updatedData);
 
     return NextResponse.json({
       success: true,

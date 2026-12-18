@@ -1,25 +1,8 @@
 import { NextResponse } from 'next/server';
-import { promises as fs } from 'fs';
-import path from 'path';
+import { readPublicJson, tryWritePublicJson } from '@/utils/publicData';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
-
-async function readJsonFile(relativePath: string) {
-  try {
-    const fullPath = path.join(process.cwd(), relativePath);
-    const content = await fs.readFile(fullPath, 'utf8');
-    return JSON.parse(content);
-  } catch (error) {
-    console.error(`Error reading ${relativePath}:`, error);
-    return null;
-  }
-}
-
-async function writeJsonFile(relativePath: string, data: any) {
-  const fullPath = path.join(process.cwd(), relativePath);
-  await fs.writeFile(fullPath, JSON.stringify(data, null, 2), 'utf8');
-}
 
 // GET /api/tourism-stats - Datos consolidados de ocupación hotelera (INFUETUR + IPIEC), cruceros y vuelos
 export async function GET(request: Request) {
@@ -28,9 +11,9 @@ export async function GET(request: Request) {
     const type = searchParams.get('type');
 
     const [hotelStats, cruiseStats, flightsData] = await Promise.all([
-      readJsonFile('public/data/tourism_stats.json'),
-      readJsonFile('public/data/cruise_stats.json'),
-      readJsonFile('public/data/flights_airports.json')
+      readPublicJson('data/tourism_stats.json', request.url),
+      readPublicJson('data/cruise_stats.json', request.url),
+      readPublicJson('data/flights_airports.json', request.url)
     ]);
 
     if (type === 'hotel') {
@@ -72,21 +55,22 @@ export async function POST(request: Request) {
       );
     }
 
-    let targetFile = 'public/data/tourism_stats.json';
-    if (type === 'cruises') targetFile = 'public/data/cruise_stats.json';
-    if (type === 'flights') targetFile = 'public/data/flights_airports.json';
+    let targetFile = 'data/tourism_stats.json';
+    if (type === 'cruises') targetFile = 'data/cruise_stats.json';
+    if (type === 'flights') targetFile = 'data/flights_airports.json';
 
-    const current = (await readJsonFile(targetFile)) || {};
+    const current = (await readPublicJson(targetFile, request.url)) || {};
     const updated = {
       ...current,
       ...data,
       lastUpdated: new Date().toISOString()
     };
 
-    await writeJsonFile(targetFile, updated);
+    const persisted = await tryWritePublicJson(targetFile, updated);
 
     return NextResponse.json({
       success: true,
+      persisted,
       message: `Datos de ${type} actualizados y sincronizados con éxito`,
       lastUpdated: updated.lastUpdated
     });

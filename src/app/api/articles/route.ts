@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 import { updateAllFeeds, enrichArticleFromOriginLink, fetchFromWebOrigin } from '@/services/rssService';
-import { promises as fs } from 'fs';
-import path from 'path';
+import { readPublicJson } from '@/utils/publicData';
 import type { FeedSource, FeedType } from '@/types';
 
 // Force dynamic rendering to ensure real-time news updates directly from origin sites
@@ -26,17 +25,8 @@ export async function GET(request: Request) {
             });
         }
 
-        const feedsPath = path.join(process.cwd(), 'public/data/feeds.json');
-        let feedsFile = '[]';
-        try {
-            feedsFile = await fs.readFile(feedsPath, 'utf8');
-        } catch (e) {
-            console.warn('Could not read feeds.json', e);
-        }
-
-        const feedsData: FeedSource[] = Array.isArray(JSON.parse(feedsFile))
-            ? JSON.parse(feedsFile)
-            : [];
+        const rawFeeds = await readPublicJson<FeedSource[]>('data/feeds.json', request.url);
+        const feedsData: FeedSource[] = Array.isArray(rawFeeds) ? rawFeeds : [];
 
         if (feedsData.length === 0) {
             return NextResponse.json({ articles: [], lastUpdated: new Date().toISOString() });

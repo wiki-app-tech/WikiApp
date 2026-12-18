@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 export async function GET(request: NextRequest) {
   const secret = request.nextUrl.searchParams.get('secret');
 
-  // Asegúrate de definir REVALIDATE_SECRET en tu Vercel o entorno
+  // Asegúrate de definir REVALIDATE_SECRET en tus variables de entorno de Cloudflare Workers
   // Si no hay configuración de entorno definida temporalmente permitiremos sin clave pidiendolo vacio o 'wiki'
   const validSecret = process.env.REVALIDATE_SECRET || 'wiki';
 

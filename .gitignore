@@ -23,8 +23,11 @@ dist-ssr
 *.sln
 *.sw?
 
-# Next.js
+# Next.js & Cloudflare
 .next/
+.open-next/
+.wrangler/
 out/
 build/
 .vercel
+cloudflare-env.d.ts
