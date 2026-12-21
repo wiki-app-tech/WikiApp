@@ -239,6 +239,71 @@ async function scrapeSurenio(): Promise<string> {
   }
 }
 
+async function scrapePerfil(): Promise<string> {
+  const url = 'https://www.perfil.com/edicion-impresa';
+  try {
+    const res = await fetchWithTimeout(url);
+    if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+    const html = await res.text();
+    const unescaped = html.replace(/\\\/|\\/g, '/');
+    const regex = /https:\/\/media\.perfil\.com\/prod\/images\/(?:embedded_image|topic|bloque)\/[^"'\s)(]+(?:portada|tapa)[^"'\s)(]*\.(?:webp|jpe?g|png)/gi;
+    const matches = unescaped.match(regex);
+    if (matches && matches.length > 0) {
+      const preferred = matches.find(m => m.includes('/embedded_image/')) || matches[0];
+      return preferred.replace(/\/(topic|bloque)\//, '/embedded_image/');
+    }
+  } catch (e) {
+    console.warn('Scrape failed for Perfil:', (e as Error).message);
+  }
+  return scrapeKiosko('https://es.kiosko.net/ar/np/ar_perfil.html', 'ar', 'ar_perfil');
+}
+
+async function scrapeCronica(): Promise<string> {
+  const baseUrl = 'https://www.cronica.com.ar';
+  const indexUrl = `${baseUrl}/tapas/`;
+  try {
+    const res = await fetchWithTimeout(indexUrl);
+    if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+    const html = await res.text();
+    const linkMatch = html.match(/href=["'](\/tapas\/tapas-del-[^"']+)["']/i);
+    if (linkMatch) {
+      const detailUrl = `${baseUrl}${linkMatch[1]}`;
+      const detailRes = await fetchWithTimeout(detailUrl);
+      if (detailRes.ok) {
+        const detailHtml = await detailRes.text();
+        const fullImg = detailHtml.match(/https:\/\/www\.cronica\.com\.ar\/files\/image\/\d+\/\d+\/[^"'\s)(_]+\.jpe?g/i);
+        if (fullImg) return fullImg[0];
+        const anyImg = detailHtml.match(/https:\/\/(?:www|i1)\.cronica\.com\.ar\/files\/image\/\d+\/\d+\/[^"'\s)(]+\.(?:jpe?g|webp)/i);
+        if (anyImg) {
+          return anyImg[0]
+            .replace('https://i1.cronica.com.ar', 'https://www.cronica.com.ar')
+            .replace(/(?:-screen[^.]*|_\d+_\d+!)\.(?:webp|jpe?g)$/i, '.jpg');
+        }
+      }
+    }
+  } catch (e) {
+    console.warn('Scrape failed for Crónica:', (e as Error).message);
+  }
+  return scrapeKiosko('https://es.kiosko.net/ar/np/ar_cronica.html', 'ar', 'ar_cronica');
+}
+
+async function scrapeElDia(): Promise<string> {
+  const url = 'https://www.eldia.com/tapa';
+  try {
+    const res = await fetchWithTimeout(url);
+    if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+    const html = await res.text();
+    const ogMatch = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)
+      || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
+    if (ogMatch && ogMatch[1]) {
+      return ogMatch[1];
+    }
+  } catch (e) {
+    console.warn('Scrape failed for El Día:', (e as Error).message);
+  }
+  return scrapeKiosko('https://es.kiosko.net/ar/np/ar_eldia.html', 'ar', 'ar_eldia');
+}
+
 export async function GET() {
   const { formatted } = getTodayDateString();
 
@@ -258,9 +323,15 @@ export async function GET() {
       { id: 'clarin', name: 'Clarín', countryOrRegion: 'Argentina', url: 'https://es.kiosko.net/ar/np/ar_clarin.html', scraper: () => scrapeKiosko('https://es.kiosko.net/ar/np/ar_clarin.html', 'ar', 'ar_clarin') },
       { id: 'lanacion_ar', name: 'La Nación', countryOrRegion: 'Argentina', url: 'https://es.kiosko.net/ar/np/nacion.html', scraper: () => scrapeKiosko('https://es.kiosko.net/ar/np/nacion.html', 'ar', 'nacion') },
       { id: 'pagina12', name: 'Página 12', countryOrRegion: 'Argentina', url: 'https://es.kiosko.net/ar/np/ar_pagina12.html', scraper: () => scrapeKiosko('https://es.kiosko.net/ar/np/ar_pagina12.html', 'ar', 'ar_pagina12') },
+      { id: 'perfil', name: 'Perfil', countryOrRegion: 'Argentina', url: 'https://www.perfil.com/edicion-impresa', scraper: () => scrapePerfil() },
+      { id: 'cronica', name: 'Crónica', countryOrRegion: 'Argentina', url: 'https://www.cronica.com.ar/tapas/', scraper: () => scrapeCronica() },
       { id: 'bae', name: 'BAE Negocios', countryOrRegion: 'Argentina', url: 'https://www.baenegocios.com/tags/Edicion-Impresa/', scraper: () => scrapeBae() },
       { id: 'ambito', name: 'Ámbito Financiero', countryOrRegion: 'Argentina', url: 'https://es.kiosko.net/ar/np/ar_ambito.html', scraper: () => scrapeKiosko('https://es.kiosko.net/ar/np/ar_ambito.html', 'ar', 'ar_ambito') },
       { id: 'cronista', name: 'El Cronista', countryOrRegion: 'Argentina', url: 'https://es.kiosko.net/ar/np/ar_cronista.html', scraper: () => scrapeKiosko('https://es.kiosko.net/ar/np/ar_cronista.html', 'ar', 'ar_cronista') },
+      { id: 'lavoz', name: 'La Voz del Interior', countryOrRegion: 'Córdoba', url: 'https://servicios.lavoz.com.ar/edicion-impresa', scraper: () => scrapeKiosko('https://es.kiosko.net/ar/np/ar_voz_interior.html', 'ar', 'ar_voz_interior') },
+      { id: 'lacapital_rosario', name: 'La Capital', countryOrRegion: 'Rosario', url: 'https://www.lacapital.com.ar/', scraper: () => scrapeKiosko('https://es.kiosko.net/ar/np/ar_capital_rosario.html', 'ar', 'ar_capital_rosario') },
+      { id: 'eldia', name: 'El Día', countryOrRegion: 'La Plata', url: 'https://www.eldia.com/tapa', scraper: () => scrapeElDia() },
+      { id: 'elchubut', name: 'El Chubut', countryOrRegion: 'Chubut', url: 'https://www.elchubut.com.ar/ediciones-anteriores', scraper: () => scrapeKiosko('https://es.kiosko.net/ar/np/ar_chubut.html', 'ar', 'ar_chubut') },
       { id: 'manana_formosa', name: 'La Mañana', countryOrRegion: 'Formosa', url: 'https://es.kiosko.net/ar/np/manana_formosa.html', scraper: () => scrapeKiosko('https://es.kiosko.net/ar/np/manana_formosa.html', 'ar', 'manana_formosa') }
     ],
     provinciales: [
