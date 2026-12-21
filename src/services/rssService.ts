@@ -729,10 +729,12 @@ export interface UpdateFeedsOptions {
     scope?: 'provincial' | 'nacional' | 'internacional' | 'all';
     onlyTypes?: string[];
     batchSize?: number;
+    maxFeeds?: number;
+    skipDiskCache?: boolean;
 }
 
 export async function updateAllFeeds(feeds: FeedSource[], options?: UpdateFeedsOptions): Promise<Article[]> {
-    const batchSize = options?.batchSize || 14;
+    const batchSize = options?.batchSize || 10;
     const fetchedArticles: Article[] = [];
 
     // Filtrar según opciones o priorizar fuentes provinciales y redes sociales primero
@@ -751,6 +753,10 @@ export async function updateAllFeeds(feeds: FeedSource[], options?: UpdateFeedsO
         return 0;
     });
 
+    if (options?.maxFeeds && options.maxFeeds > 0) {
+        targetFeeds = targetFeeds.slice(0, options.maxFeeds);
+    }
+
     for (let i = 0; i < targetFeeds.length; i += batchSize) {
         const batch = targetFeeds.slice(i, i + batchSize);
         const results = await Promise.allSettled(batch.map(f => fetchSingleFeed(f, 0)));
@@ -762,15 +768,18 @@ export async function updateAllFeeds(feeds: FeedSource[], options?: UpdateFeedsO
         }
     }
 
-    // Leer artículos previos de public/data/articles.json para fusionar sin perder notas si algún servidor externo tarda
+    // Leer artículos previos de public/data/articles.json solo si no se omitió el caché en disco
+    // (En Cloudflare Workers evitamos parsear 5+ MB de JSON dentro del Worker para no exceder límites de CPU)
     const articlesPath = path.join(process.cwd(), 'public/data/articles.json');
     let existingArticles: Article[] = [];
-    try {
-        const raw = await fs.readFile(articlesPath, 'utf8');
-        const parsed = JSON.parse(raw);
-        existingArticles = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.articles) ? parsed.articles : []);
-    } catch {
-        existingArticles = [];
+    if (!options?.skipDiskCache) {
+        try {
+            const raw = await fs.readFile(articlesPath, 'utf8');
+            const parsed = JSON.parse(raw);
+            existingArticles = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.articles) ? parsed.articles : []);
+        } catch {
+            existingArticles = [];
+        }
     }
 
     // Deduplicación dando prioridad a la versión recién sincronizada desde el sitio de origen
@@ -797,7 +806,7 @@ export async function updateAllFeeds(feeds: FeedSource[], options?: UpdateFeedsO
     // Limitar archivo persistido a las 800 notas más vigentes
     const finalArticles = allArticles.slice(0, 800);
 
-    if (finalArticles.length > 0) {
+    if (!options?.skipDiskCache && finalArticles.length > 0) {
         try {
             await fs.writeFile(articlesPath, JSON.stringify({
                 lastUpdated: new Date().toISOString(),

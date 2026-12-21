@@ -1,74 +1,31 @@
 import Dashboard from '@/components/Dashboard';
 import { promises as fs } from 'fs';
 import path from 'path';
-import type { FeedSource, Article } from '@/types';
-import { updateAllFeeds } from '@/services/rssService';
+import type { FeedSource } from '@/types';
 
-// Incremental Static Regeneration (ISR): regenera desde los sitios de origen cada 3 minutos
-export const revalidate = 180;
+// Prerender estático en build time para servir `/` desde Cloudflare Static Assets con 0 ms de CPU en el Worker.
+// Los artículos cacheados (/data/articles.json) se cargan directo desde el CDN en el navegador y se enriquecen en vivo vía API.
+export const dynamic = 'force-static';
 
-const CACHE_MAX_AGE_MS = 3 * 60 * 1000; // 3 minutos
-
-async function getData() {
-  const feedsPath = path.join(process.cwd(), 'public/data/feeds.json');
-  const articlesPath = path.join(process.cwd(), 'public/data/articles.json');
-
-  let feedsData: FeedSource[] = [];
+async function getFeedsAtBuildTime(): Promise<FeedSource[]> {
   try {
+    const feedsPath = path.join(process.cwd(), 'public/data/feeds.json');
     const feedsFile = await fs.readFile(feedsPath, 'utf8');
     const parsedFeeds = JSON.parse(feedsFile);
-    feedsData = Array.isArray(parsedFeeds) ? parsedFeeds : [];
+    return Array.isArray(parsedFeeds) ? parsedFeeds : [];
   } catch (err) {
     console.error('Error reading feeds.json:', err);
+    return [];
   }
-
-  let cachedArticles: Article[] = [];
-  let isCacheStale = true;
-
-  try {
-    const articlesFile = await fs.readFile(articlesPath, 'utf8');
-    const parsed = JSON.parse(articlesFile);
-    cachedArticles = Array.isArray(parsed)
-      ? parsed
-      : (Array.isArray(parsed?.articles) ? parsed.articles : []);
-
-    if (parsed?.lastUpdated) {
-      const ageMs = Date.now() - new Date(parsed.lastUpdated).getTime();
-      if (!isNaN(ageMs) && ageMs < CACHE_MAX_AGE_MS) {
-        isCacheStale = false;
-      }
-    }
-  } catch {
-    console.warn('articles.json not found or invalid, fetching live feeds from origin...');
-  }
-
-  // Si el caché tiene más de 3 minutos o está vacío, disparamos actualización automática desde los sitios de origen
-  if (feedsData.length > 0 && (cachedArticles.length === 0 || isCacheStale)) {
-    if (cachedArticles.length === 0) {
-      try {
-        const freshArticles = await updateAllFeeds(feedsData, { scope: 'provincial' });
-        return { articles: freshArticles, feeds: feedsData };
-      } catch (error) {
-        console.error('Error fetching initial origin feeds:', error);
-      }
-    } else {
-      // Refresco asíncrono en segundo plano desde los sitios de origen para no bloquear el render inicial
-      updateAllFeeds(feedsData, { scope: 'provincial' }).catch(err =>
-        console.warn('Background origin sync warning:', err)
-      );
-    }
-  }
-
-  return { articles: cachedArticles, feeds: feedsData };
 }
 
 export default async function Page() {
-  const data = await getData();
+  const feeds = await getFeedsAtBuildTime();
 
   return (
     <Dashboard
-      initialArticles={data.articles}
-      feeds={data.feeds}
+      initialArticles={[]}
+      feeds={feeds}
     />
   );
 }

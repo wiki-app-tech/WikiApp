@@ -36,9 +36,15 @@ export async function GET(request: Request) {
             ? typesParam.split(',').map(s => s.trim()).filter(Boolean)
             : undefined;
 
+        const limitParam = parseInt(searchParams.get('limit') || '10', 10);
+        const maxFeeds = Number.isFinite(limitParam) ? Math.min(Math.max(limitParam, 1), 16) : 10;
+
         const articles = await updateAllFeeds(feedsData, {
             scope: scopeParam,
             onlyTypes,
+            batchSize: 6,
+            maxFeeds,
+            skipDiskCache: true,
         });
 
         return NextResponse.json({

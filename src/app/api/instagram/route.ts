@@ -43,7 +43,7 @@ const ACCOUNT_METADATA: Record<string, { sourceName: string; avatarUrl: string; 
 };
 
 async function getArticlesFromFile(requestUrl?: string): Promise<{ articles: Article[]; rawData: any }> {
-  const data = (await readPublicJson('data/articles.json', requestUrl)) ?? { articles: [] };
+  const data = (await readPublicJson('data/instagram_articles.json', requestUrl)) ?? { articles: [] };
   const articlesList: Article[] = Array.isArray(data) ? data : (data.articles || []);
   return { articles: articlesList, rawData: data };
 }
@@ -98,7 +98,7 @@ async function syncInstagramSourcesFromOrigin(force = false, requestUrl?: string
         ? merged
         : { ...rawData, lastUpdated: new Date().toISOString(), articles: merged };
 
-      await tryWritePublicJson('data/articles.json', updatedData);
+      await tryWritePublicJson('data/instagram_articles.json', updatedData);
       return merged;
     }
   } catch (e) {

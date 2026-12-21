@@ -130,46 +130,72 @@ type ViewMode = 'list' | 'grid' | 'magazine';
 export default function Dashboard({ initialArticles, feeds }: { initialArticles: Article[], feeds: FeedSource[] }) {
   const [articles, setArticles] = useState<Article[]>(initialArticles);
 
+  const mergeArticles = React.useCallback((incoming: Article[], existing: Article[]) => {
+    const mergedMap = new globalThis.Map<string, Article>();
+    for (const art of [...incoming, ...existing]) {
+      if (!art || !art.title) continue;
+      const key = (art.link || art.id || art.title).trim().toLowerCase();
+      if (!mergedMap.has(key)) {
+        mergedMap.set(key, art);
+      }
+    }
+    return Array.from(mergedMap.values()).sort((a, b) => {
+      const ta = new Date(a.pubDate).getTime() || 0;
+      const tb = new Date(b.pubDate).getTime() || 0;
+      return tb - ta;
+    });
+  }, []);
+
   useEffect(() => {
-    setArticles(initialArticles);
-  }, [initialArticles]);
+    if (initialArticles.length > 0) {
+      setArticles(initialArticles);
+      return;
+    }
+    // Carga inicial ultra-rápida directo desde Cloudflare Static Assets (0 ms de CPU en Worker)
+    fetch('/data/articles.json')
+      .then(res => (res.ok ? res.json() : null))
+      .then(parsed => {
+        const list: Article[] = Array.isArray(parsed)
+          ? parsed
+          : (Array.isArray(parsed?.articles) ? parsed.articles : []);
+        if (list.length > 0) {
+          setArticles(prev => mergeArticles(prev, list));
+        }
+      })
+      .catch(err => console.warn('Could not load static articles.json:', err));
+  }, [initialArticles, mergeArticles]);
 
   const { isRefreshing: isOriginSyncing, triggerRefresh: triggerOriginSync } = useAutoRefresh(async () => {
     try {
-      // 1. Sincronización rápida prioritaria de fuentes provinciales, web, enlaces y redes desde origen
+      // Sincronización liviana y segura para límites de Cloudflare Workers (máx. 8 fuentes por solicitud)
       const [provRes, igRes] = await Promise.allSettled([
-        fetch('/api/articles?scope=provincial', { cache: 'no-store' }),
-        fetch('/api/instagram?force=1', { cache: 'no-store' }),
+        fetch('/api/articles?scope=provincial&limit=8', { cache: 'no-store' }),
+        fetch('/api/instagram', { cache: 'no-store' }),
       ]);
+
+      const freshIncoming: Article[] = [];
 
       if (provRes.status === 'fulfilled' && provRes.value.ok) {
         const provData = await provRes.value.json();
-        if (provData?.articles && Array.isArray(provData.articles) && provData.articles.length > 0) {
-          setArticles(provData.articles);
-        }
-      } else if (igRes.status === 'fulfilled' && igRes.value.ok) {
-        const igData = await igRes.value.json();
-        if (igData?.articles && Array.isArray(igData.articles) && igData.articles.length > 0) {
-          setArticles(prev => {
-            const seen = new Set(igData.articles.map((a: Article) => a.id));
-            return [...igData.articles, ...prev.filter(p => !seen.has(p.id))];
-          });
+        if (Array.isArray(provData?.articles)) {
+          freshIncoming.push(...provData.articles);
         }
       }
 
-      // 2. Sincronización completa de todas las fuentes (RSS, Web, Enlaces, Redes nacionales/internacionales) en segundo plano
-      fetch('/api/articles?scope=all', { cache: 'no-store' })
-        .then(r => (r.ok ? r.json() : null))
-        .then(allData => {
-          if (allData?.articles && Array.isArray(allData.articles) && allData.articles.length > 0) {
-            setArticles(allData.articles);
-          }
-        })
-        .catch(() => {});
+      if (igRes.status === 'fulfilled' && igRes.value.ok) {
+        const igData = await igRes.value.json();
+        if (Array.isArray(igData?.articles)) {
+          freshIncoming.push(...igData.articles);
+        }
+      }
+
+      if (freshIncoming.length > 0) {
+        setArticles(prev => mergeArticles(freshIncoming, prev));
+      }
     } catch (err) {
       console.warn('Auto-refresh origin sync failed:', err);
     }
-  }, { interval: 2 * 60 * 1000, enabled: true, immediate: true });
+  }, { interval: 3 * 60 * 1000, enabled: true, immediate: true });
 
   const feedsMap = useMemo(() => new globalThis.Map<string, FeedSource>(feeds.map(f => [f.id, f])), [feeds]);
 
@@ -1282,7 +1308,7 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                                                             🎯 Objetivo General del Informe
                                                         </h3>
                                                         <p className="text-slate-700 dark:text-gray-300 font-medium">
-                                                            Realizar un análisis exhaustivo de la información contenida en la wiki oficial (<a href="https://wiki-app-swart.vercel.app/" target="_blank" rel="noopener noreferrer" className="text-blue-500 underline font-mono hover:text-blue-400">wiki-app-swart.vercel.app</a>), contrastándola y enriqueciéndola con fuentes externas oficiales y confiables (nacionales e internacionales), para elaborar un Informe de Auditoría de Seguridad Pública y Ciudadana que contemple un Panorama Internacional, un Panorama Nacional Argentino y un Panorama Provincial de Tierra del Fuego.
+                                                            Realizar un análisis exhaustivo de la información contenida en la wiki oficial (<a href="https://wikiapp.medioswiki.workers.dev/" target="_blank" rel="noopener noreferrer" className="text-blue-500 underline font-mono hover:text-blue-400">wikiapp.medioswiki.workers.dev</a>), contrastándola y enriqueciéndola con fuentes externas oficiales y confiables (nacionales e internacionales), para elaborar un Informe de Auditoría de Seguridad Pública y Ciudadana que contemple un Panorama Internacional, un Panorama Nacional Argentino y un Panorama Provincial de Tierra del Fuego.
                                                         </p>
                                                     </div>
 
@@ -1543,7 +1569,7 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                                                         </div>
                                                         <div>
                                                             <span className="font-bold text-blue-600 dark:text-blue-400 block">Wiki de Monitoreo Local</span>
-                                                            <a href="https://wiki-app-swart.vercel.app/" target="_blank" rel="noopener noreferrer" className="underline hover:text-blue-400 break-all">https://wiki-app-swart.vercel.app/</a>
+                                                            <a href="https://wikiapp.medioswiki.workers.dev/" target="_blank" rel="noopener noreferrer" className="underline hover:text-blue-400 break-all">https://wikiapp.medioswiki.workers.dev/</a>
                                                         </div>
                                                         <div className="pt-2.5 border-t border-slate-200 dark:border-white/5 font-sans font-bold text-slate-500 dark:text-gray-500 text-[10px] uppercase">
                                                             Fecha última de sincronización y contraste: 22 de Mayo de 2026.
