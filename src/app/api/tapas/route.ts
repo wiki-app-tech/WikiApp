@@ -304,6 +304,139 @@ async function scrapeElDia(): Promise<string> {
   return scrapeKiosko('https://es.kiosko.net/ar/np/ar_eldia.html', 'ar', 'ar_eldia');
 }
 
+async function scrapeRioNegro(): Promise<string> {
+  const url = 'https://www.rionegro.com.ar/edicion-impresa/';
+  try {
+    const res = await fetchWithTimeout(url);
+    if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+    const html = await res.text();
+    const unescaped = html.replace(/\\\/|\\/g, '/');
+    const match = unescaped.match(/https:\/\/www\.rionegro\.com\.ar\/wp-content\/uploads\/\d{4}\/\d{2}\/[^"'\s)(]*Tapa[^"'\s)(]*\.(?:jpe?g|webp|png)/i);
+    if (match) return match[0];
+  } catch (e) {
+    console.warn('Scrape failed for Río Negro:', (e as Error).message);
+  }
+  return scrapeKiosko('https://es.kiosko.net/ar/np/ar_rio_negro.html', 'ar', 'ar_rio_negro');
+}
+
+async function scrapeLaCapitalMdp(): Promise<string> {
+  const url = 'https://www.lacapitalmdp.com/tapa-de-hoy/';
+  try {
+    const res = await fetchWithTimeout(url);
+    if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+    const html = await res.text();
+    const match = html.match(/https?:\/\/www\.lacapitalmdp\.com\/tapas\/\d{4}\/\d{2}\/\d{2}\/[^"'\s)(]+\.(?:jpe?g|webp|png)/i);
+    if (match) return match[0].replace(/^http:\/\//i, 'https://');
+  } catch (e) {
+    console.warn('Scrape failed for La Capital MDP:', (e as Error).message);
+  }
+  return scrapeKiosko('https://es.kiosko.net/ar/np/la_capital.html', 'ar', 'la_capital');
+}
+
+function getElTerritorioCoverUrl(): string {
+  const days = ['dom', 'lun', 'mar', 'mie', 'jue', 'vie', 'sab'];
+  // Hora de Argentina (UTC-3)
+  const arDate = new Date(Date.now() - 3 * 60 * 60 * 1000);
+  const code = days[arDate.getUTCDay()] || 'lun';
+  return `https://cdn.elterritorio.com.ar/tapa/${code}/tapat.jpg`;
+}
+
+async function scrapeLaOpinionRafaela(): Promise<string> {
+  const baseUrl = 'https://diariolaopinion.com.ar';
+  const fallback = 'https://diariolaopinion.com.ar/galeria/sitio/laopinion-redes.png';
+  try {
+    const res = await fetchWithTimeout(`${baseUrl}/edicion-impresa`);
+    if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+    const html = await res.text();
+    const linkMatch = html.match(/href=["'](\/edicion-impresa\/\d+-\d+\.htm)["']/i);
+    if (linkMatch) {
+      const detailRes = await fetchWithTimeout(`${baseUrl}${linkMatch[1]}`);
+      if (detailRes.ok) {
+        const detailHtml = await detailRes.text();
+        const imgMatch = detailHtml.match(/https?:\/\/diariolaopinion\.com\.ar\/galeria\/fotos\/\d{4}\/\d{2}\/\d{2}\/(?:o|e|m)_[^"'\s)(]+\.(?:jpe?g|webp|png)/i);
+        if (imgMatch) return imgMatch[0].replace(/\/m_/, '/o_');
+      }
+    }
+  } catch (e) {
+    console.warn('Scrape failed for La Opinión Rafaela:', (e as Error).message);
+  }
+  return fallback;
+}
+
+async function scrapePublicaLa(storeUrl: string, fallback: string): Promise<string> {
+  try {
+    const res = await fetchWithTimeout(storeUrl);
+    if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+    const html = await res.text();
+    const match = html.match(/https:\/\/storage-aws-production\.publica\.la\/[^"'\s)(]+_cover\.(?:jpe?g|webp|png)/i);
+    if (match) return match[0];
+  } catch (e) {
+    console.warn(`Scrape failed for publica.la (${storeUrl}):`, (e as Error).message);
+  }
+  return fallback;
+}
+
+async function scrapeHoyDia(): Promise<string> {
+  const url = 'https://hoydia.com.ar/tapa-del-dia/';
+  const fallback = 'https://hoydia.com.ar/wp-content/uploads/2026/07/Menu_EdicionImpresa-optimized.webp';
+  try {
+    const res = await fetchWithTimeout(url);
+    if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+    const html = await res.text();
+    const unescaped = html.replace(/\\\/|\\/g, '/');
+    const match = unescaped.match(/https:\/\/hoydia\.com\.ar\/wp-content\/uploads\/\d{4}\/\d{2}\/tapa-[^"'\s)(]+\.(?:jpe?g|webp|png)/i);
+    if (match) return match[0];
+  } catch (e) {
+    console.warn('Scrape failed for Hoy Día:', (e as Error).message);
+  }
+  return fallback;
+}
+
+async function scrapeNuevaRioja(): Promise<string> {
+  const url = 'https://nuevarioja.com.ar/edicion-impresa';
+  try {
+    const res = await fetchWithTimeout(url);
+    if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+    const html = await res.text();
+    const match = html.match(/https:\/\/nuevarioja\.com\.ar\/galeria\/fotos-tapas\/\d{4}\/\d{2}\/\d{2}\/[^"'\s)(]+\.(?:webp|jpe?g|png)/i);
+    if (match) return match[0];
+  } catch (e) {
+    console.warn('Scrape failed for Nueva Rioja:', (e as Error).message);
+  }
+  return scrapeKiosko('https://es.kiosko.net/ar/np/nueva_rioja.html', 'ar', 'nueva_rioja');
+}
+
+async function scrapeElDiarioCba(): Promise<string> {
+  const url = 'https://www.eldiariocba.com.ar/';
+  const { YYYY, MM, DD } = getTodayDateString();
+  const fallback = `https://assets.eldiariocba.com.ar/edicion-impresa/1/el-diario-${YYYY}-${MM}-${DD}.webp`;
+  try {
+    const res = await fetchWithTimeout(url);
+    if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+    const html = await res.text();
+    const match = html.match(/https:\/\/assets\.eldiariocba\.com\.ar\/edicion-impresa\/\d+\/el-diario-[^"'\s)(]+\.(?:webp|jpe?g|png)/i);
+    if (match) return match[0];
+  } catch (e) {
+    console.warn('Scrape failed for El Diario CBA:', (e as Error).message);
+  }
+  return fallback;
+}
+
+async function scrapeElIndependiente(): Promise<string> {
+  const url = 'https://elindependiente.com.ar/edicionpapel/';
+  const fallback = 'https://elindependiente.com.ar/elindependiente/1.0/img/518886175.jpg';
+  try {
+    const res = await fetchWithTimeout(url);
+    if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+    const html = await res.text();
+    const match = html.match(/\.\.\/elindependiente\/1\.0\/img\/(\d+\.(?:jpe?g|webp|png))/i);
+    if (match) return `https://elindependiente.com.ar/elindependiente/1.0/img/${match[1]}`;
+  } catch (e) {
+    console.warn('Scrape failed for El Independiente:', (e as Error).message);
+  }
+  return fallback;
+}
+
 export async function GET() {
   const { formatted } = getTodayDateString();
 
@@ -330,7 +463,19 @@ export async function GET() {
       { id: 'cronista', name: 'El Cronista', countryOrRegion: 'Argentina', url: 'https://es.kiosko.net/ar/np/ar_cronista.html', scraper: () => scrapeKiosko('https://es.kiosko.net/ar/np/ar_cronista.html', 'ar', 'ar_cronista') },
       { id: 'lavoz', name: 'La Voz del Interior', countryOrRegion: 'Córdoba', url: 'https://servicios.lavoz.com.ar/edicion-impresa', scraper: () => scrapeKiosko('https://es.kiosko.net/ar/np/ar_voz_interior.html', 'ar', 'ar_voz_interior') },
       { id: 'lacapital_rosario', name: 'La Capital', countryOrRegion: 'Rosario', url: 'https://www.lacapital.com.ar/', scraper: () => scrapeKiosko('https://es.kiosko.net/ar/np/ar_capital_rosario.html', 'ar', 'ar_capital_rosario') },
-      { id: 'eldia', name: 'El Día', countryOrRegion: 'La Plata', url: 'https://www.eldia.com/tapa', scraper: () => scrapeElDia() },
+      { id: 'eldia', name: 'El Día', countryOrRegion: 'La Plata', url: 'https://www.eldia.com/', scraper: () => scrapeElDia() },
+      { id: 'lagaceta', name: 'La Gaceta', countryOrRegion: 'Tucumán', url: 'https://www.lagaceta.com.ar/', scraper: () => scrapeKiosko('https://es.kiosko.net/ar/np/ar_gaceta.html', 'ar', 'ar_gaceta') },
+      { id: 'rionegro', name: 'Diario Río Negro', countryOrRegion: 'Río Negro', url: 'https://www.rionegro.com.ar/edicion-impresa/', scraper: () => scrapeRioNegro() },
+      { id: 'lacapital_mdp', name: 'La Capital MdP', countryOrRegion: 'Mar del Plata', url: 'https://www.lacapitalmdp.com/tapa-de-hoy/', scraper: () => scrapeLaCapitalMdp() },
+      { id: 'elliberal', name: 'El Liberal', countryOrRegion: 'Santiago del Estero', url: 'https://www.elliberal.com.ar/', scraper: () => Promise.resolve('https://www.elliberal.com.ar/img/ElLiberal/portada.jpg') },
+      { id: 'elterritorio', name: 'El Territorio', countryOrRegion: 'Misiones', url: 'https://www.elterritorio.com.ar/', scraper: () => Promise.resolve(getElTerritorioCoverUrl()) },
+      { id: 'laopinion_rafaela', name: 'La Opinión', countryOrRegion: 'Rafaela', url: 'https://diariolaopinion.com.ar/edicion-impresa', scraper: () => scrapeLaOpinionRafaela() },
+      { id: 'democracia', name: 'Diario Democracia', countryOrRegion: 'Junín', url: 'https://www.diariodemocracia.com/', scraper: () => scrapePublicaLa('https://digital.diariodemocracia.com/', 'https://digital.diariodemocracia.com/images/stores-badges/google-play-badge_es.png') },
+      { id: 'hoydia', name: 'Hoy Día Córdoba', countryOrRegion: 'Córdoba', url: 'https://hoydia.com.ar/tapa-del-dia/', scraper: () => scrapeHoyDia() },
+      { id: 'nuevarioja', name: 'Nueva Rioja', countryOrRegion: 'La Rioja', url: 'https://nuevarioja.com.ar/edicion-impresa', scraper: () => scrapeNuevaRioja() },
+      { id: 'eldiariocba', name: 'El Diario del Centro', countryOrRegion: 'Villa María', url: 'https://www.eldiariocba.com.ar/', scraper: () => scrapeElDiarioCba() },
+      { id: 'elindependiente', name: 'El Independiente', countryOrRegion: 'La Rioja', url: 'https://elindependiente.com.ar/edicionpapel/', scraper: () => scrapeElIndependiente() },
+      { id: 'eleconomista', name: 'El Economista', countryOrRegion: 'Argentina', url: 'https://eleconomista.com.ar/', scraper: () => scrapePublicaLa('https://digital.eleconomista.com.ar/', 'https://assets-cf-production.publica.la/eleconomista/logo/logo.png') },
       { id: 'elchubut', name: 'El Chubut', countryOrRegion: 'Chubut', url: 'https://www.elchubut.com.ar/ediciones-anteriores', scraper: () => scrapeKiosko('https://es.kiosko.net/ar/np/ar_chubut.html', 'ar', 'ar_chubut') },
       { id: 'manana_formosa', name: 'La Mañana', countryOrRegion: 'Formosa', url: 'https://es.kiosko.net/ar/np/manana_formosa.html', scraper: () => scrapeKiosko('https://es.kiosko.net/ar/np/manana_formosa.html', 'ar', 'manana_formosa') }
     ],
