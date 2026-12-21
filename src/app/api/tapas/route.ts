@@ -67,44 +67,26 @@ async function scrapeKiosko(url: string, country: string, code: string): Promise
 
 async function scrapeBae(): Promise<string> {
   const baseUrl = 'https://www.baenegocios.com';
-  const tagUrl = `${baseUrl}/tags/Edicion-Impresa/`;
-  const fallback = 'https://www.baenegocios.com/__export/1603978438183/sites/cronica/img/2020/10/29/tapa.jpg'; // static fallback
+  const tapasUrl = `${baseUrl}/tapasbae/`;
+  const fallback = 'https://www.baenegocios.com/files/image/363/363453/6b286d2b97f00.jpg';
   try {
-    const res = await fetchWithTimeout(tagUrl);
+    const res = await fetchWithTimeout(tapasUrl);
     if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
     const html = await res.text();
-    
-    // Find first article containing "tapa" or just the first article
-    const articleRegex = /<article[^>]*>([\s\S]*?)<\/article>/gi;
-    let match;
-    let articleLink = '';
-    
-    while ((match = articleRegex.exec(html)) !== null) {
-      const content = match[1];
-      if (content.toLowerCase().includes('tapa')) {
-        const linkMatch = content.match(/href=["']([^"']+\.html)["']/i);
-        if (linkMatch) {
-          articleLink = linkMatch[1];
-          break;
-        }
-      }
-    }
 
-    if (!articleLink) {
-      const firstLinkMatch = html.match(/<article[^>]*>[\s\S]*?href=["']([^"']+\.html)["']/i);
-      if (firstLinkMatch) articleLink = firstLinkMatch[1];
-    }
-
-    if (articleLink) {
-      const fullLink = articleLink.startsWith('http') ? articleLink : `${baseUrl}${articleLink}`;
+    const linkMatch = html.match(/href=["'](\/tapasbae\/[^"']+\/)["']/i);
+    if (linkMatch && linkMatch[1]) {
+      const fullLink = `${baseUrl}${linkMatch[1]}`;
       const detailRes = await fetchWithTimeout(fullLink);
       if (!detailRes.ok) throw new Error(`HTTP error on detail page! status: ${detailRes.status}`);
       const detailHtml = await detailRes.text();
-      const imgRegex = /https:\/\/www\.baenegocios\.com\/files\/image\/\d+\/\d+\/[^"'\s)(]+\.jpg/gi;
-      const imgMatches = detailHtml.match(imgRegex);
-      if (imgMatches) {
-        // Strip thumbnail size parameters for high res cover
-        return imgMatches[0].replace(/_\d+_\d+!\.jpg$/i, '.jpg');
+      const fullImg = detailHtml.match(/https:\/\/www\.baenegocios\.com\/files\/image\/\d+\/\d+\/[^"'\s)(_]+\.jpe?g/i);
+      if (fullImg) return fullImg[0];
+      const anyImg = detailHtml.match(/https:\/\/(?:www|i1)\.baenegocios\.com\/files\/image\/\d+\/\d+\/[^"'\s)(]+\.(?:jpe?g|webp)/i);
+      if (anyImg) {
+        return anyImg[0]
+          .replace('https://i1.baenegocios.com', 'https://www.baenegocios.com')
+          .replace(/(?:-screen[^.]*|_\d+_\d+!)\.(?:webp|jpe?g)$/i, '.jpg');
       }
     }
     return fallback;
@@ -458,7 +440,7 @@ export async function GET() {
       { id: 'pagina12', name: 'Página 12', countryOrRegion: 'Argentina', url: 'https://es.kiosko.net/ar/np/ar_pagina12.html', scraper: () => scrapeKiosko('https://es.kiosko.net/ar/np/ar_pagina12.html', 'ar', 'ar_pagina12') },
       { id: 'perfil', name: 'Perfil', countryOrRegion: 'Argentina', url: 'https://www.perfil.com/edicion-impresa', scraper: () => scrapePerfil() },
       { id: 'cronica', name: 'Crónica', countryOrRegion: 'Argentina', url: 'https://www.cronica.com.ar/tapas/', scraper: () => scrapeCronica() },
-      { id: 'bae', name: 'BAE Negocios', countryOrRegion: 'Argentina', url: 'https://www.baenegocios.com/tags/Edicion-Impresa/', scraper: () => scrapeBae() },
+      { id: 'bae', name: 'BAE Negocios', countryOrRegion: 'Argentina', url: 'https://www.baenegocios.com/tapasbae/', scraper: () => scrapeBae() },
       { id: 'ambito', name: 'Ámbito Financiero', countryOrRegion: 'Argentina', url: 'https://es.kiosko.net/ar/np/ar_ambito.html', scraper: () => scrapeKiosko('https://es.kiosko.net/ar/np/ar_ambito.html', 'ar', 'ar_ambito') },
       { id: 'cronista', name: 'El Cronista', countryOrRegion: 'Argentina', url: 'https://es.kiosko.net/ar/np/ar_cronista.html', scraper: () => scrapeKiosko('https://es.kiosko.net/ar/np/ar_cronista.html', 'ar', 'ar_cronista') },
       { id: 'lavoz', name: 'La Voz del Interior', countryOrRegion: 'Córdoba', url: 'https://servicios.lavoz.com.ar/edicion-impresa', scraper: () => scrapeKiosko('https://es.kiosko.net/ar/np/ar_voz_interior.html', 'ar', 'ar_voz_interior') },
