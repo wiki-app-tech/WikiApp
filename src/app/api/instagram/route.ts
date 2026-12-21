@@ -182,7 +182,7 @@ export async function POST(request: Request) {
       ? updatedArticles
       : { ...rawData, lastUpdated: new Date().toISOString(), articles: updatedArticles };
 
-    await tryWritePublicJson('data/articles.json', updatedData);
+    await tryWritePublicJson('data/instagram_articles.json', updatedData);
 
     return NextResponse.json({
       success: true,
