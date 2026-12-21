@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, ZoomIn, ZoomOut, RotateCcw, ChevronLeft, ChevronRight, Download, ExternalLink, Loader2, Globe, Flag, Map, MessageCircle, Send } from 'lucide-react';
-import { shareToTelegram, InstantViewExplainerBadge, isValidUrl } from '@/utils/telegramInstantView';
+import { isValidUrl } from '@/utils/telegramInstantView';
 
 interface TapasItem {
   id: string;
@@ -30,8 +30,6 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
 
   const [activeCategory, setActiveCategory] = useState<'internacionales' | 'nacionales' | 'provinciales'>('internacionales');
   const [selectedItemIndex, setSelectedItemIndex] = useState<number | null>(null);
-  const [headline, setHeadline] = useState('');
-  const [summary, setSummary] = useState('');
   
   // Zoom & Pan state for the detail viewer
   const [zoom, setZoom] = useState(1);
@@ -61,12 +59,10 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
   const currentList = data[activeCategory] || [];
   const selectedItem = selectedItemIndex !== null ? currentList[selectedItemIndex] : null;
 
-  // Reset zoom, pan & inputs when switching selected newspaper
+  // Reset zoom & pan when switching selected newspaper
   useEffect(() => {
     setZoom(1);
     setPan({ x: 0, y: 0 });
-    setHeadline('');
-    setSummary('');
   }, [selectedItemIndex, activeCategory]);
 
   // Keyboard navigation & zoom
@@ -180,94 +176,26 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
     }
   };
 
-  // Helper to share to Telegram and WhatsApp
-  const handleShare = async (platform: 'whatsapp' | 'telegram') => {
-    if (!selectedItem) return;
+  // Helper unificado para compartir solo Portada del día + Nombre del diario + Fecha
+  const shareCover = async (item: TapasItem, platform: 'whatsapp' | 'telegram') => {
+    const shareText = [
+      '📰 Portada del día',
+      `*${item.name}*`,
+      `📅 ${item.date}`
+    ].join('\n');
 
-    const categoryLabel = 
-      selectedItem.category === 'provinciales' ? 'Provincial (Tierra del Fuego)' :
-      selectedItem.category === 'nacionales' ? 'Nacional (Argentina)' : 'Internacional';
-
-    const textParts = [
-      `📅 Fecha: ${selectedItem.date}`,
-      `🔥📍 Sección: ${categoryLabel}`,
-      `📰 Tapa Diario *${selectedItem.name}*`,
-      `*TITULAR:* "${headline || 'Tapa del día'}"`
-    ];
-    if (summary) {
-      textParts.push(`*RESUMEN:* "${summary}"`);
-    }
-    textParts.push('');
-    textParts.push(`Fuente: ${selectedItem.coverUrl}`);
-    
-    const shareText = textParts.join('\n');
-
-    if (navigator.share && navigator.canShare) {
-      try {
-        const response = await fetch(selectedItem.coverUrl);
-        const blob = await response.blob();
-        const file = new File([blob], `${selectedItem.id}-tapa.jpg`, { type: 'image/jpeg' });
-        
-        if (navigator.canShare({ files: [file] })) {
-          await navigator.share({
-            files: [file],
-            title: `Tapa de ${selectedItem.name}`,
-            text: shareText,
-          });
-          return;
-        }
-      } catch (err) {
-        console.warn('Native share failed or aborted', err);
-      }
-    }
-
-    const encodedText = encodeURIComponent(shareText);
-    if (platform === 'whatsapp') {
-      window.open(`https://api.whatsapp.com/send?text=${encodedText}`, '_blank');
-    } else {
-      shareToTelegram({
-        url: selectedItem.coverUrl || selectedItem.url,
-        title: `Tapa de ${selectedItem.name}`,
-        excerpt: headline ? `"${headline}"${summary ? ` — ${summary}` : ''}` : (summary || undefined),
-        source: `${selectedItem.name} (${categoryLabel})`,
-        date: selectedItem.date
-      });
-    }
-  };
-
-  // Helper to quick share directly from a carousel card
-  const handleQuickShare = async (item: TapasItem, platform: 'whatsapp' | 'telegram') => {
-    const userHeadline = prompt(`Ingrese el titular principal de ${item.name} para compartir (opcional):`) || '';
-    const userSummary = prompt(`Ingrese una frase resumen o comentario (opcional):`) || '';
-
-    const categoryLabel = 
-      item.category === 'provinciales' ? 'Provincial (Tierra del Fuego)' :
-      item.category === 'nacionales' ? 'Nacional (Argentina)' : 'Internacional';
-
-    const textParts = [
-      `📅 Fecha: ${item.date}`,
-      `🔥📍 Sección: ${categoryLabel}`,
-      `📰 Tapa Diario *${item.name}*`,
-      `*TITULAR:* "${userHeadline || 'Tapa del día'}"`
-    ];
-    if (userSummary) {
-      textParts.push(`*RESUMEN:* "${userSummary}"`);
-    }
-    textParts.push('');
-    textParts.push(`Fuente: ${item.coverUrl}`);
-    
-    const shareText = textParts.join('\n');
+    const coverLink = isValidUrl(item.coverUrl) ? item.coverUrl : item.url;
 
     if (navigator.share && navigator.canShare) {
       try {
         const response = await fetch(item.coverUrl);
         const blob = await response.blob();
-        const file = new File([blob], `${item.id}-tapa.jpg`, { type: 'image/jpeg' });
-        
+        const file = new File([blob], `${item.id}-tapa.jpg`, { type: blob.type || 'image/jpeg' });
+
         if (navigator.canShare({ files: [file] })) {
           await navigator.share({
             files: [file],
-            title: `Tapa de ${item.name}`,
+            title: `Portada del día — ${item.name}`,
             text: shareText,
           });
           return;
@@ -277,18 +205,24 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
       }
     }
 
-    const encodedText = encodeURIComponent(shareText);
     if (platform === 'whatsapp') {
-      window.open(`https://api.whatsapp.com/send?text=${encodedText}`, '_blank');
+      const whatsappText = coverLink ? `${shareText}\n${coverLink}` : shareText;
+      window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(whatsappText)}`, '_blank', 'noopener,noreferrer');
     } else {
-      shareToTelegram({
-        url: item.coverUrl || item.url,
-        title: `Tapa de ${item.name}`,
-        excerpt: userHeadline ? `"${userHeadline}"${userSummary ? ` — ${userSummary}` : ''}` : (userSummary || undefined),
-        source: `${item.name} (${categoryLabel})`,
-        date: item.date
-      });
+      const tgUrl = coverLink
+        ? `https://t.me/share/url?url=${encodeURIComponent(coverLink)}&text=${encodeURIComponent(shareText)}`
+        : `https://t.me/share/url?url=&text=${encodeURIComponent(shareText)}`;
+      window.open(tgUrl, '_blank', 'noopener,noreferrer');
     }
+  };
+
+  const handleShare = (platform: 'whatsapp' | 'telegram') => {
+    if (!selectedItem) return;
+    shareCover(selectedItem, platform);
+  };
+
+  const handleQuickShare = (item: TapasItem, platform: 'whatsapp' | 'telegram') => {
+    shareCover(item, platform);
   };
 
   return (
@@ -578,46 +512,26 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
 
                         {/* Compartir Portada */}
                         <div className="bg-slate-50 border border-slate-200 p-3.5 rounded-2xl flex flex-col gap-3">
-                          <span className="text-[9px] font-black uppercase text-[#0f4c81] tracking-wider">Compartir Portada</span>
-                          
-                          <div className="flex flex-col gap-1">
-                            <label className="text-[8px] font-black uppercase text-slate-500 tracking-wider">Titular Principal</label>
-                            <input 
-                              type="text" 
-                              value={headline} 
-                              onChange={(e) => setHeadline(e.target.value)} 
-                              placeholder="Titular destacado..." 
-                              className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0f4c81] transition-colors"
-                            />
-                          </div>
-                          
-                          <div className="flex flex-col gap-1">
-                            <label className="text-[8px] font-black uppercase text-slate-500 tracking-wider">Breve Frase / Comentario</label>
-                            <textarea 
-                              value={summary} 
-                              onChange={(e) => setSummary(e.target.value)} 
-                              placeholder="Breve comentario..." 
-                              rows={2}
-                              className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0f4c81] transition-colors resize-none"
-                            />
-                          </div>
-                          
-                          <div className="flex items-center justify-center gap-2.5 mt-1">
+                          <span className="text-[9px] font-black uppercase text-[#0f4c81] tracking-wider">Compartir Portada del Día</span>
+
+                          <div className="flex items-center justify-center gap-2.5">
                             <button
                               onClick={() => handleShare('whatsapp')}
-                              className="p-2.5 bg-emerald-500/15 hover:bg-emerald-600 active:scale-95 transition-all text-emerald-600 hover:text-white border border-emerald-500/25 rounded-xl flex items-center justify-center shadow-xs"
+                              className="flex-1 py-2.5 px-3 bg-emerald-500/15 hover:bg-emerald-600 active:scale-95 transition-all text-emerald-700 hover:text-white border border-emerald-500/25 rounded-xl flex items-center justify-center gap-2 text-xs font-bold shadow-xs"
                               title="Compartir en WhatsApp"
                               aria-label="Compartir en WhatsApp"
                             >
                               <MessageCircle className="w-4 h-4" />
+                              <span>WhatsApp</span>
                             </button>
                             <button
                               onClick={() => handleShare('telegram')}
-                              className="p-2.5 bg-sky-500/15 hover:bg-sky-600 active:scale-95 transition-all text-sky-600 hover:text-white border border-sky-500/25 rounded-xl flex items-center justify-center shadow-xs"
-                              title={selectedItem && isValidUrl(selectedItem.coverUrl) ? "Compartir en Telegram (Instant View)" : "Compartir en Telegram"}
+                              className="flex-1 py-2.5 px-3 bg-sky-500/15 hover:bg-sky-600 active:scale-95 transition-all text-sky-700 hover:text-white border border-sky-500/25 rounded-xl flex items-center justify-center gap-2 text-xs font-bold shadow-xs"
+                              title="Compartir en Telegram"
                               aria-label="Compartir en Telegram"
                             >
                               <Send className="w-4 h-4" />
+                              <span>Telegram</span>
                             </button>
                           </div>
                         </div>
