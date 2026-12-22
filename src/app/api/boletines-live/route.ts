@@ -30,11 +30,10 @@ const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36';
 
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutos
-let cachedAtMs = 0;
-let cachedResult: {
-  latestByPublisher: Partial<Record<OfficialPublisherId, LiveBulletinPublication>>;
-  items: LiveBulletinPublication[];
-} | null = null;
+const publisherCache = new Map<
+  OfficialPublisherId,
+  { at: number; items: LiveBulletinPublication[] }
+>();
 
 function decodeHtml(str: string): string {
   return (str || '')
@@ -111,46 +110,39 @@ function parseDriveModDate(mod: string, fallbackYear: string): { date: string; i
 // 1. PROVINCIA — Gobierno de TDF (Google Drive oficial del Boletín Oficial)
 async function fetchProvinciaLive(): Promise<LiveBulletinPublication[]> {
   const rootId = '12GrKybtm4cWyS6Ib_DnbwKAQ6JvQHCU6';
+  const year2026Id = '1i-jIuX-OE0-vu54vz-xfaVzGDR0_sVhD';
   const portalUrl = `https://drive.google.com/drive/folders/${rootId}?usp=sharing`;
   try {
-    const hYears = await fetchText(`https://drive.google.com/embeddedfolderview?id=${rootId}#list`);
-    if (!hYears) return [];
-    const years = parseDriveEmbeddedEntries(hYears)
-      .filter((e) => /^\d{4}$/.test(e.title))
-      .sort((a, b) => Number(b.title) - Number(a.title));
-    const latestYear = years[0];
-    if (!latestYear) return [];
-
-    const hMonths = await fetchText(`https://drive.google.com/embeddedfolderview?id=${latestYear.id}#list`);
+    const hMonths = await fetchText(`https://drive.google.com/embeddedfolderview?id=${year2026Id}#list`, 5000);
     if (!hMonths) return [];
-    const months = parseDriveEmbeddedEntries(hMonths)
+    const months = parseDriveEmbeddedEntries(hMonths.slice(0, 60000))
       .filter((e) => /^\d{2}\s*-/.test(e.title))
       .sort((a, b) => parseInt(b.title, 10) - parseInt(a.title, 10));
     const latestMonth = months[0];
     if (!latestMonth) return [];
 
-    const hFiles = await fetchText(`https://drive.google.com/embeddedfolderview?id=${latestMonth.id}#list`);
+    const hFiles = await fetchText(`https://drive.google.com/embeddedfolderview?id=${latestMonth.id}#list`, 5000);
     if (!hFiles) return [];
-    const files = parseDriveEmbeddedEntries(hFiles).filter((f) => /B\.?\s*O\.?|\d{4}/i.test(f.title));
+    const files = parseDriveEmbeddedEntries(hFiles.slice(0, 70000)).filter((f) => /B\.?\s*O\.?|\d{4}/i.test(f.title));
 
-    // Ordenar del número de boletín más alto al más bajo
     files.sort((a, b) => {
       const na = parseInt(a.title.match(/\d{3,5}/)?.[0] || '0', 10);
       const nb = parseInt(b.title.match(/\d{3,5}/)?.[0] || '0', 10);
       return nb - na;
     });
 
+    const yearStr = '2026';
     return files.slice(0, 8).map((f) => {
       const cleanName = f.title.replace(/\.pdf$/i, '').trim();
       const boNum = cleanName.match(/\d{3,5}/)?.[0];
-      const { date, isoDate } = parseDriveModDate(f.mod, latestYear.title);
+      const { date, isoDate } = parseDriveModDate(f.mod, yearStr);
       return {
         id: `live-prov-${f.id}`,
         publisher: 'provincia',
         publisherName: 'Gobierno de Tierra del Fuego',
         number: boNum ? `Boletín N° ${boNum}` : cleanName,
-        title: `Boletín Oficial de Tierra del Fuego — ${cleanName} (${latestMonth.title} ${latestYear.title})`,
-        summary: `Edición oficial digital publicada en el repositorio provincial (${latestMonth.title} ${latestYear.title}).`,
+        title: `Boletín Oficial de Tierra del Fuego — ${cleanName} (${latestMonth.title} ${yearStr})`,
+        summary: `Edición oficial digital publicada en el repositorio provincial (${latestMonth.title} ${yearStr}).`,
         date,
         isoDate,
         url: `https://drive.google.com/file/d/${f.id}/view?usp=sharing`,
@@ -426,49 +418,80 @@ async function fetchSilpLive(): Promise<LiveBulletinPublication[]> {
   }
 }
 
+async function getPublisherItems(
+  pub: OfficialPublisherId,
+  force: boolean
+): Promise<LiveBulletinPublication[]> {
+  const cached = publisherCache.get(pub);
+  if (!force && cached && Date.now() - cached.at < CACHE_TTL_MS) {
+    return cached.items;
+  }
+
+  let items: LiveBulletinPublication[] = [];
+  if (pub === 'provincia') items = await fetchProvinciaLive();
+  else if (pub === 'ushuaia') items = await fetchUshuaiaLive();
+  else if (pub === 'riogrande') items = await fetchRioGrandeLive();
+  else if (pub === 'tolhuin') items = await fetchTolhuinLive();
+  else if (pub === 'legislativo') items = await fetchLegislativoLive();
+  else if (pub === 'silp') items = await fetchSilpLive();
+
+  if (items.length > 0 || !cached) {
+    publisherCache.set(pub, { at: Date.now(), items });
+  }
+  return items;
+}
+
+const VALID_PUBLISHERS: OfficialPublisherId[] = [
+  'provincia',
+  'ushuaia',
+  'riogrande',
+  'tolhuin',
+  'legislativo',
+  'silp',
+];
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const force = searchParams.get('force') === '1' || searchParams.get('force') === 'true';
+  const pubParam = searchParams.get('publisher') as OfficialPublisherId | null;
 
-  if (!force && cachedResult && Date.now() - cachedAtMs < CACHE_TTL_MS) {
+  // Modo recomendado (1 sitio oficial por request -> <2 ms CPU en Cloudflare Workers Free)
+  if (pubParam && VALID_PUBLISHERS.includes(pubParam)) {
+    const items = await getPublisherItems(pubParam, force);
     return NextResponse.json({
       success: true,
-      cached: true,
-      lastUpdated: new Date(cachedAtMs).toISOString(),
-      ...cachedResult,
+      publisher: pubParam,
+      latest: items[0] || null,
+      items,
+      lastUpdated: new Date().toISOString(),
     });
   }
 
-  const [provincia, ushuaia, riogrande, tolhuin, legislativo, silp] = await Promise.all([
-    fetchProvinciaLive(),
-    fetchUshuaiaLive(),
-    fetchRioGrandeLive(),
-    fetchTolhuinLive(),
-    fetchLegislativoLive(),
-    fetchSilpLive(),
-  ]);
+  // Fallback si alguien llama sin ?publisher=...
+  const settled = await Promise.allSettled(
+    VALID_PUBLISHERS.map(async (p) => ({ p, items: await getPublisherItems(p, force) }))
+  );
 
   const latestByPublisher: Partial<Record<OfficialPublisherId, LiveBulletinPublication>> = {};
-  if (silp[0]) latestByPublisher.silp = silp[0];
-  if (provincia[0]) latestByPublisher.provincia = provincia[0];
-  if (legislativo[0]) latestByPublisher.legislativo = legislativo[0];
-  if (ushuaia[0]) latestByPublisher.ushuaia = ushuaia[0];
-  if (riogrande[0]) latestByPublisher.riogrande = riogrande[0];
-  if (tolhuin[0]) latestByPublisher.tolhuin = tolhuin[0];
+  const allItems: LiveBulletinPublication[] = [];
 
-  const allItems = [...provincia, ...ushuaia, ...legislativo, ...silp, ...riogrande, ...tolhuin].sort((a, b) => {
+  for (const res of settled) {
+    if (res.status === 'fulfilled') {
+      if (res.value.items[0]) latestByPublisher[res.value.p] = res.value.items[0];
+      allItems.push(...res.value.items);
+    }
+  }
+
+  allItems.sort((a, b) => {
     const ta = a.isoDate ? new Date(a.isoDate).getTime() : 0;
     const tb = b.isoDate ? new Date(b.isoDate).getTime() : 0;
     return tb - ta;
   });
 
-  cachedResult = { latestByPublisher, items: allItems };
-  cachedAtMs = Date.now();
-
   return NextResponse.json({
     success: true,
-    cached: false,
-    lastUpdated: new Date(cachedAtMs).toISOString(),
-    ...cachedResult,
+    lastUpdated: new Date().toISOString(),
+    latestByPublisher,
+    items: allItems,
   });
 }

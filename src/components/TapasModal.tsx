@@ -13,6 +13,27 @@ interface TapasItem {
   coverUrl: string;
   countryOrRegion: string;
   date: string;
+  order?: number;
+}
+
+const CATEGORY_CHUNKS: Record<'internacionales' | 'nacionales' | 'provinciales', number[]> = {
+  internacionales: [0],
+  nacionales: [0, 1, 2, 3, 4],
+  provinciales: [1, 2],
+};
+
+// If an img.kiosko.net/YYYY/MM/DD/... image isn't published yet for today, step back 1 day (up to 2 times)
+function handleKioskoImageError(e: React.SyntheticEvent<HTMLImageElement>) {
+  const img = e.currentTarget;
+  const retries = Number(img.dataset.kioskoRetry || '0');
+  if (retries >= 2) return;
+  const match = img.src.match(/^(https:\/\/img\.kiosko\.net\/)(\d{4})\/(\d{2})\/(\d{2})(\/.+)$/i);
+  if (!match) return;
+  const [, prefix, yyyy, mm, dd, suffix] = match;
+  const prev = new Date(Date.UTC(Number(yyyy), Number(mm) - 1, Number(dd) - 1));
+  const nextUrl = `${prefix}${prev.getUTCFullYear()}/${String(prev.getUTCMonth() + 1).padStart(2, '0')}/${String(prev.getUTCDate()).padStart(2, '0')}${suffix}`;
+  img.dataset.kioskoRetry = String(retries + 1);
+  img.src = nextUrl;
 }
 
 interface TapasModalProps {
@@ -21,7 +42,8 @@ interface TapasModalProps {
 }
 
 export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
-  const [loading, setLoading] = useState(true);
+  const [loadingCategories, setLoadingCategories] = useState<Record<string, boolean>>({});
+  const loadedCategoriesRef = useRef<Set<string>>(new Set());
   const [data, setData] = useState<{
     internacionales: TapasItem[];
     nacionales: TapasItem[];
@@ -40,25 +62,47 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
   const dragStart = useRef({ x: 0, y: 0 });
   const imageRef = useRef<HTMLImageElement>(null);
 
-  // Fetch tapas data
+  // Lazy-fetch only the active category in small Worker-safe chunks (keeps each Worker call < 3 ms CPU)
   useEffect(() => {
     if (!isOpen) return;
-    setLoading(true);
-    fetch('/api/tapas')
-      .then(res => res.json())
-      .then(json => {
-        if (json && !json.error) {
-          setData(json);
-        }
-        setLoading(false);
-      })
-      .catch(err => {
-        console.error('Error fetching tapas:', err);
-        setLoading(false);
-      });
-  }, [isOpen]);
+    if (loadedCategoriesRef.current.has(activeCategory)) return;
+
+    loadedCategoriesRef.current.add(activeCategory);
+    setLoadingCategories(prev => ({ ...prev, [activeCategory]: true }));
+
+    const chunks = CATEGORY_CHUNKS[activeCategory];
+    let pending = chunks.length;
+
+    chunks.forEach((chunk) => {
+      fetch(`/api/tapas?category=${activeCategory}&chunk=${chunk}`)
+        .then(res => (res.ok ? res.json() : null))
+        .then(json => {
+          if (json && Array.isArray(json.items) && json.items.length > 0) {
+            setData(prev => {
+              const byId: Record<string, TapasItem> = {};
+              prev[activeCategory].forEach(it => { byId[it.id] = it; });
+              (json.items as TapasItem[]).forEach(it => { byId[it.id] = it; });
+              const merged = Object.values(byId).sort(
+                (a, b) => (a.order ?? 999) - (b.order ?? 999)
+              );
+              return { ...prev, [activeCategory]: merged };
+            });
+          }
+        })
+        .catch(err => {
+          console.error(`Error fetching tapas (${activeCategory} chunk ${chunk}):`, err);
+        })
+        .finally(() => {
+          pending -= 1;
+          if (pending <= 0) {
+            setLoadingCategories(prev => ({ ...prev, [activeCategory]: false }));
+          }
+        });
+    });
+  }, [isOpen, activeCategory]);
 
   const currentList = data[activeCategory] || [];
+  const loading = Boolean(loadingCategories[activeCategory]) && currentList.length === 0;
   const selectedItem = selectedItemIndex !== null ? currentList[selectedItemIndex] : null;
 
   // Reset zoom & pan when switching selected newspaper
@@ -313,7 +357,7 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
                       <Icon className="w-3 h-3 md:w-3.5 md:h-3.5" />
                       <span className="hidden sm:inline">{cat.label}</span>
                       <span className="sm:hidden">{cat.shortLabel}</span>
-                      {!loading && (
+                      {(data[cat.id as keyof typeof data] || []).length > 0 && (
                         <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-full ${active ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-600'}`}>
                           {(data[cat.id as keyof typeof data] || []).length}
                         </span>
@@ -371,6 +415,7 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
                             src={item.coverUrl}
                             alt={item.name}
                             referrerPolicy="no-referrer"
+                            onError={handleKioskoImageError}
                             className="w-full h-full object-cover group-hover:scale-105 transition-all duration-500"
                             loading="lazy"
                           />
@@ -530,6 +575,7 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
                           src={selectedItem?.coverUrl}
                           alt={selectedItem?.name}
                           referrerPolicy="no-referrer"
+                          onError={handleKioskoImageError}
                           className="max-w-full max-h-[55vh] md:max-h-[80vh] object-contain shadow-xl select-none"
                           style={{
                             transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,

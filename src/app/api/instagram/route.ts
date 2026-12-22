@@ -8,7 +8,7 @@ export const revalidate = 0;
 let lastOriginIgSyncMs = 0;
 let cachedLiveSocialArticles: Article[] = [];
 const publishedInMemoryPosts: Article[] = [];
-const IG_ORIGIN_SYNC_COOLDOWN_MS = 30 * 1000; // 30 segundos entre consultas en vivo al origen
+const IG_ORIGIN_SYNC_COOLDOWN_MS = 60 * 1000; // 60 segundos entre consultas en vivo al origen
 
 const ACCOUNT_METADATA: Record<string, { sourceName: string; avatarUrl: string; category: string; defaultLink: string }> = {
   'la_gentetv': {
@@ -57,7 +57,7 @@ function decodeHtml(str: string): string {
     .trim();
 }
 
-async function fetchJsonWithTimeout(url: string, timeoutMs = 5500): Promise<any | null> {
+async function fetchJsonWithTimeout(url: string, timeoutMs = 4000): Promise<any | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -78,7 +78,7 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 5500): Promise<any 
   }
 }
 
-async function fetchTextWithTimeout(url: string, timeoutMs = 5500): Promise<string | null> {
+async function fetchTextWithTimeout(url: string, timeoutMs = 4000): Promise<string | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -100,7 +100,8 @@ async function fetchTextWithTimeout(url: string, timeoutMs = 5500): Promise<stri
 }
 
 /**
- * Extrae las últimas publicaciones oficiales en vivo desde WordPress REST API (_embed)
+ * Extrae las últimas publicaciones oficiales en vivo desde WordPress REST API usando _fields mínimos
+ * (payload ~4 KB en lugar de ~400 KB con _embed, <1 ms de CPU en Cloudflare Workers Free)
  */
 async function fetchWordPressAccountPosts(
   apiUrl: string,
@@ -113,15 +114,14 @@ async function fetchWordPressAccountPosts(
   const meta = ACCOUNT_METADATA[username];
   const syncedAt = new Date().toISOString();
 
-  return posts.slice(0, 8).map((p: any): Article => {
+  return posts.slice(0, 5).map((p: any): Article => {
     const title = decodeHtml(p?.title?.rendered || 'Publicación oficial');
-    const excerpt = decodeHtml(p?.excerpt?.rendered || p?.content?.rendered || title);
+    const excerpt = decodeHtml(p?.excerpt?.rendered || title);
     const thumbnail =
-      p?._embedded?.['wp:featuredmedia']?.[0]?.source_url ||
       p?.yoast_head_json?.og_image?.[0]?.url ||
+      p?.jetpack_featured_media_url ||
       undefined;
 
-    // Normalizar fecha GMT a ISO UTC para que el contador relativo ("45m", "2h") sea exacto
     let isoDate = syncedAt;
     if (p?.date_gmt) {
       isoDate = p.date_gmt.endsWith('Z') ? p.date_gmt : `${p.date_gmt}Z`;
@@ -129,7 +129,7 @@ async function fetchWordPressAccountPosts(
       isoDate = new Date(p.date).toISOString();
     }
 
-    const description = excerpt.length > 260 ? `${excerpt.slice(0, 260).replace(/\s+\S*$/, '')}…\n\n${hashtags}` : `${excerpt}\n\n${hashtags}`;
+    const description = excerpt.length > 220 ? `${excerpt.slice(0, 220).replace(/\s+\S*$/, '')}…\n\n${hashtags}` : `${excerpt}\n\n${hashtags}`;
 
     return {
       id: `ig-live-${username.replace(/[^a-zA-Z0-9]/g, '-')}-${p.id}`,
@@ -158,10 +158,11 @@ async function fetchRssAccountPosts(
   rssUrl: string,
   username: string,
   hashtags: string,
-  limit = 6
+  limit = 5
 ): Promise<Article[]> {
-  const xml = await fetchTextWithTimeout(rssUrl);
-  if (!xml) return [];
+  const rawXml = await fetchTextWithTimeout(rssUrl);
+  if (!rawXml) return [];
+  const xml = rawXml.slice(0, 24000);
 
   const meta = ACCOUNT_METADATA[username];
   const syncedAt = new Date().toISOString();
@@ -237,15 +238,16 @@ async function syncInstagramSourcesFromOrigin(force = false, requestUrl?: string
   lastOriginIgSyncMs = now;
 
   try {
+    const wpFields = 'id,date_gmt,link,title,excerpt,jetpack_featured_media_url,yoast_head_json.og_image';
     const fetchJobs: Promise<Article[]>[] = [
-      // Cuentas públicas oficiales en vivo (WordPress REST / RSS con imágenes y fechas exactas)
+      // Cuentas públicas oficiales en vivo con payload mínimo (_fields ~4 KB por fuente)
       fetchWordPressAccountPosts(
-        'https://www.tierradelfuego.gob.ar/wp-json/wp/v2/posts?per_page=8&_embed',
+        `https://www.tierradelfuego.gob.ar/wp-json/wp/v2/posts?per_page=5&_fields=${wpFields}`,
         'findelmundo.gob.ar',
         '#GobiernoTDF #TierraDelFuego #FinDelMundo'
       ),
       fetchWordPressAccountPosts(
-        'https://www.justierradelfuego.gov.ar/wp-json/wp/v2/posts?per_page=8&_embed',
+        `https://www.justierradelfuego.gov.ar/wp-json/wp/v2/posts?per_page=5&_fields=${wpFields}`,
         'justiciatdf',
         '#PoderJudicialTDF #JusticiaTDF #TierraDelFuego'
       ),
@@ -253,12 +255,7 @@ async function syncInstagramSourcesFromOrigin(force = false, requestUrl?: string
         'https://eltolhuinense.com.ar/feed/',
         'sumemostolhuin',
         '#Tolhuin #SumemosTolhuin #TierraDelFuego',
-        6
-      ),
-      fetchWordPressAccountPosts(
-        'https://www.tolhuin.gob.ar/wp-json/wp/v2/posts?per_page=4&_embed',
-        'sumemostolhuin',
-        '#Tolhuin #CorazonDeLaIsla #TierraDelFuego'
+        5
       ),
     ];
 

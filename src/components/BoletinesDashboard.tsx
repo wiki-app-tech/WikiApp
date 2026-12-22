@@ -105,17 +105,46 @@ export default function BoletinesDashboard({ onScrollToTop }: { onScrollToTop?: 
 
   const fetchLiveBulletins = React.useCallback(async (force = false) => {
     setLoadingLive(true);
+    const publishers: OfficialPublisherId[] = [
+      'provincia',
+      'ushuaia',
+      'riogrande',
+      'tolhuin',
+      'legislativo',
+      'silp',
+    ];
     try {
-      const res = await fetch(force ? '/api/boletines-live?force=1' : '/api/boletines-live', { cache: 'no-store' });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = await res.json();
-      if (json?.success) {
-        setLiveByPublisher(json.latestByPublisher || {});
-        setLiveItems(Array.isArray(json.items) ? json.items : []);
-        setLiveLastUpdated(
-          new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }) + ' hs'
-        );
+      const results = await Promise.allSettled(
+        publishers.map(async (pub) => {
+          const qs = force ? `?publisher=${pub}&force=1` : `?publisher=${pub}`;
+          const res = await fetch(`/api/boletines-live${qs}`, { cache: 'no-store' });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        })
+      );
+
+      const nextLatest: Partial<Record<OfficialPublisherId, LiveBulletinPublication>> = {};
+      const nextItems: LiveBulletinPublication[] = [];
+
+      for (const r of results) {
+        if (r.status === 'fulfilled' && r.value?.success) {
+          const pub = r.value.publisher as OfficialPublisherId;
+          if (r.value.latest) nextLatest[pub] = r.value.latest;
+          if (Array.isArray(r.value.items)) nextItems.push(...r.value.items);
+        }
       }
+
+      nextItems.sort((a, b) => {
+        const ta = a.isoDate ? new Date(a.isoDate).getTime() : 0;
+        const tb = b.isoDate ? new Date(b.isoDate).getTime() : 0;
+        return tb - ta;
+      });
+
+      setLiveByPublisher(nextLatest);
+      setLiveItems(nextItems);
+      setLiveLastUpdated(
+        new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }) + ' hs'
+      );
     } catch (err) {
       console.warn('Could not load /api/boletines-live:', err);
     } finally {
