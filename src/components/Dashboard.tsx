@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import type { Article, FeedSource } from '@/types';
-import { LayoutDashboard, Compass, Settings, Bookmark, Search, Cloud, ChevronRight, ChevronLeft, ChevronUp, ChevronDown, LayoutGrid, List, LayoutTemplate, X, ExternalLink, Plus, BookmarkCheck, Share2, MoreHorizontal, CheckCircle2, PlayCircle, Play, Pause, Flame, Send, MessageCircle, Map, MapPin, Car, ShieldAlert, Anchor, Plane, FileText, Bell, ShieldCheck, TrendingUp, Shield, ListFilter, Radio, Sun, Moon, Globe, Flag, AlertTriangle, Info, Newspaper, Eye, Check, Type, Download, Cpu, Trophy, Users, Briefcase, Landmark, Trees, RefreshCw } from 'lucide-react';
-import { shareToTelegram, InstantViewExplainerBadge, isValidUrl } from '@/utils/telegramInstantView';
+import { LayoutDashboard, Compass, Settings, Bookmark, Search, Cloud, ChevronRight, ChevronLeft, ChevronUp, ChevronDown, LayoutGrid, List, LayoutTemplate, X, ExternalLink, Plus, BookmarkCheck, Share2, MoreHorizontal, CheckCircle2, PlayCircle, Play, Pause, Flame, Send, MessageCircle, Map, MapPin, Car, ShieldAlert, Anchor, Plane, FileText, Bell, ShieldCheck, TrendingUp, Shield, ListFilter, Radio, Sun, Moon, Globe, Flag, AlertTriangle, Info, Newspaper, Eye, Check, Type, Download, Cpu, Trophy, Users, Briefcase, Landmark, Trees, RefreshCw, ArrowUp } from 'lucide-react';
+import { shareArticleToWhatsApp, shareArticleToTelegram, shareArticleToInstagram } from '@/utils/shareArticle';
 import TdfStickyStatusBar from './TdfStickyStatusBar';
 import TdfThreeTierFeed from './TdfThreeTierFeed';
 import { getActiveTdfAlerts, type TdfCity } from '@/utils/tdfIntelligence';
@@ -200,6 +200,9 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
   const feedsMap = useMemo(() => new globalThis.Map<string, FeedSource>(feeds.map(f => [f.id, f])), [feeds]);
 
   const [activeTab, setActiveTab] = useState('home');
+  const mainScrollRef = useRef<HTMLDivElement>(null);
+  const [showFeedBackToTop, setShowFeedBackToTop] = useState(false);
+  const [readerIgCopied, setReaderIgCopied] = useState(false);
   const [search, setSearch] = useState('');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [showTapasModal, setShowTapasModal] = useState(false);
@@ -457,6 +460,17 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
       // ignore storage error
     }
   };
+
+  const handleScrollFeedToTop = () => {
+    mainScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  useEffect(() => {
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTo({ top: 0, behavior: 'auto' });
+    }
+    setShowFeedBackToTop(false);
+  }, [activeTab, activeScope, activeCategory, selectedTdfCity]);
 
   const handleSelectCategory = (cat: string) => {
     setActiveCategory(cat);
@@ -1108,7 +1122,11 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
         )}
 
         {/* CONTENIDO SCROLL */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden p-3 md:p-6 lg:p-8 relative z-10 scrollbar-hide">
+        <div
+          ref={mainScrollRef}
+          onScroll={(e) => setShowFeedBackToTop(e.currentTarget.scrollTop > 280)}
+          className="flex-1 overflow-y-auto overflow-x-hidden p-3 md:p-6 lg:p-8 relative z-10 scrollbar-hide scroll-smooth"
+        >
           <div className="max-w-[1600px] mx-auto space-y-6">
             
             {(activeTab === "home" || activeTab === "explore") && (
@@ -1147,6 +1165,7 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                       readArticleIds={readArticleIds}
                       onMarkArticleRead={markArticleRead}
                       showDailySummary={activeTab === 'home'}
+                      onScrollToTop={handleScrollFeedToTop}
                     />
                   )}
 
@@ -2206,29 +2225,58 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                   <div className="mt-10 md:mt-16 pt-8 border-t border-slate-200 dark:border-white/10 flex flex-col items-center gap-5">
                     <p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest text-center">Compartir esta noticia</p>
                     <div className="flex items-center gap-2.5 justify-center">
-                      <button 
-                        onClick={() => window.open(`https://wa.me/?text=${encodeURIComponent(selectedArticle.title + ' ' + selectedArticle.link)}`, '_blank')}
+                      <button
+                        onClick={() => shareArticleToWhatsApp({
+                          title: selectedArticle.title,
+                          description: selectedArticle.description,
+                          source: feedsMap.get(selectedArticle.sourceId)?.name || selectedArticle.sourceName || selectedArticle.sourceId,
+                          pubDate: selectedArticle.pubDate,
+                          link: selectedArticle.link,
+                        })}
                         className="p-2.5 bg-emerald-500/15 hover:bg-emerald-600 text-emerald-600 dark:text-emerald-400 hover:text-white border border-emerald-500/25 rounded-xl transition-all shadow-sm cursor-pointer active:scale-95"
                         title="Compartir en WhatsApp"
                         aria-label="Compartir en WhatsApp"
                       >
                         <MessageCircle className="w-4 h-4" />
                       </button>
-                      <button 
-                        onClick={() => shareToTelegram({
-                          url: selectedArticle.link,
+                      <button
+                        onClick={async () => {
+                          const res = await shareArticleToInstagram({
+                            title: selectedArticle.title,
+                            description: selectedArticle.description,
+                            source: feedsMap.get(selectedArticle.sourceId)?.name || selectedArticle.sourceName || selectedArticle.sourceId,
+                            pubDate: selectedArticle.pubDate,
+                            link: selectedArticle.link,
+                          });
+                          if (res === 'copied') {
+                            setReaderIgCopied(true);
+                            setTimeout(() => setReaderIgCopied(false), 2200);
+                          }
+                        }}
+                        className={`p-2.5 rounded-xl transition-all shadow-sm cursor-pointer active:scale-95 border ${
+                          readerIgCopied
+                            ? 'bg-emerald-600 text-white border-emerald-500'
+                            : 'bg-pink-500/15 hover:bg-pink-600 text-pink-600 dark:text-pink-400 hover:text-white border-pink-500/25'
+                        }`}
+                        title={readerIgCopied ? 'Texto copiado para Instagram' : 'Compartir / copiar para Instagram'}
+                        aria-label="Compartir en Instagram"
+                      >
+                        {readerIgCopied ? <Check className="w-4 h-4" /> : <InstagramIcon className="w-4 h-4" />}
+                      </button>
+                      <button
+                        onClick={() => shareArticleToTelegram({
                           title: selectedArticle.title,
-                          excerpt: selectedArticle.description,
-                          source: selectedArticle.sourceName || selectedArticle.sourceId,
-                          date: selectedArticle.pubDate ? new Date(selectedArticle.pubDate).toLocaleDateString('es-AR') : ''
+                          source: feedsMap.get(selectedArticle.sourceId)?.name || selectedArticle.sourceName || selectedArticle.sourceId,
+                          pubDate: selectedArticle.pubDate,
+                          link: selectedArticle.link,
                         })}
                         className="p-2.5 bg-sky-500/15 hover:bg-sky-600 text-sky-600 dark:text-sky-400 hover:text-white border border-sky-500/25 rounded-xl transition-all shadow-sm cursor-pointer active:scale-95"
-                        title={isValidUrl(selectedArticle.link) ? "Compartir en Telegram (Instant View)" : "Compartir en Telegram"}
+                        title="Compartir en Telegram"
                         aria-label="Compartir en Telegram"
                       >
                         <Send className="w-4 h-4" />
                       </button>
-                      <button 
+                      <button
                         onClick={() => {
                           if (navigator.clipboard) {
                             navigator.clipboard.writeText(selectedArticle.link);
@@ -2262,6 +2310,25 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
               </div>
             </motion.div>
           </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Botón flotante "Volver al inicio" para el scroll de feeds */}
+      <AnimatePresence>
+        {showFeedBackToTop && (activeTab === 'home' || activeTab === 'explore') && !selectedArticle && !showTapasModal && (
+          <motion.button
+            type="button"
+            initial={{ opacity: 0, y: 16, scale: 0.9 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 16, scale: 0.9 }}
+            onClick={handleScrollFeedToTop}
+            className="fixed bottom-20 right-4 lg:bottom-7 lg:right-7 z-40 inline-flex items-center gap-2 px-4 py-3 bg-[#0f4c81] hover:bg-[#0c3b66] text-white rounded-full shadow-xl border border-white/20 text-xs font-black uppercase tracking-wider transition-all active:scale-95 cursor-pointer"
+            title="Volver al inicio"
+            aria-label="Volver al inicio"
+          >
+            <ArrowUp className="w-4 h-4" />
+            <span className="hidden sm:inline">Inicio</span>
+          </motion.button>
         )}
       </AnimatePresence>
       

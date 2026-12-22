@@ -19,7 +19,10 @@ import {
   Car,
   Cross,
   Thermometer,
-  TrendingUp
+  TrendingUp,
+  ArrowUp,
+  ExternalLink,
+  Check
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { Article, FeedSource } from '@/types';
@@ -31,8 +34,30 @@ import {
   toSentenceCaseTitle,
   cleanEditorialText
 } from '@/utils/tdfIntelligence';
-import { shareToTelegram, isValidUrl } from '@/utils/telegramInstantView';
+import {
+  formatRelativeAge,
+  shareArticleToWhatsApp,
+  shareArticleToTelegram,
+  shareArticleToInstagram
+} from '@/utils/shareArticle';
 import type { PharmacyItem, CityWeatherSummary, DolarQuotesData } from './TdfStickyStatusBar';
+
+const InstagramShareIcon = ({ className = 'w-3.5 h-3.5' }: { className?: string }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
+    <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
+    <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
+  </svg>
+);
 
 interface TdfThreeTierFeedProps {
   articles: Article[];
@@ -50,6 +75,7 @@ interface TdfThreeTierFeedProps {
   readArticleIds?: Set<string>;
   onMarkArticleRead?: (articleId: string) => void;
   showDailySummary?: boolean;
+  onScrollToTop?: () => void;
 }
 
 /**
@@ -564,6 +590,7 @@ export default function TdfThreeTierFeed({
   readArticleIds,
   onMarkArticleRead,
   showDailySummary = true,
+  onScrollToTop,
 }: TdfThreeTierFeedProps) {
   const [isDailySummaryOpen, setIsDailySummaryOpen] = useState(false);
 
@@ -571,9 +598,19 @@ export default function TdfThreeTierFeed({
   const [localReadIds, setLocalReadIds] = useState<Set<string>>(() => new Set());
   const [scrolledIds, setScrolledIds] = useState<Set<string>>(() => new Set());
   const [failedImages, setFailedImages] = useState<Set<string>>(() => new Set());
+  const [copiedInstagramId, setCopiedInstagramId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const seenInViewportRef = useRef<Set<string>>(new Set());
   const feedContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // Actualizar contadores relativos ("45m", "2h") cada minuto
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 60 * 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   // Cargar historial de notas leídas y escroleadas desde localStorage
   useEffect(() => {
@@ -790,262 +827,217 @@ export default function TdfThreeTierFeed({
         </div>
       )}
 
-      {/* FLUJO UNIFICADO DE TODOS LOS ARTÍCULOS (DE LO MÁS RECIENTE A LO MÁS ANTIGUO):
-          - CON IMAGEN: Estilo Tarjeta con título, fuente y fecha de emisión encima de la imagen (con sombreado de fondo) y debajo de la fuente los 2 íconos pequeños de WhatsApp y Telegram.
-          - SIN IMAGEN: Estilo Lista compacta. */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5">
+      {/* FLUJO DE TARJETAS ESTILO INOREADER (SCROLL CONTINUO DE PRINCIPIO A FIN CON TIEMPO RELATIVO "45m") */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
         {sortedArticles.map((art) => {
           const hasValidImage = Boolean(art.thumbnail) && !failedImages.has(art.id);
           const isRead = isArticleRead(art);
           const isScrolled = scrolledIds.has(art.id);
           const isDimmed = isRead || isScrolled;
           const issuedLabel = formatIssuedDateTime(art.pubDate);
+          const relativeAge = formatRelativeAge(art.pubDate, nowMs);
           const primarySource = art.groupedSources[0] || 'Medio TDF';
           const titleText = toSentenceCaseTitle(art.cleanTitle);
+          const excerptText = cleanEditorialText(art.cleanDescription || '');
+          const isIgCopied = copiedInstagramId === art.id;
 
-          // 1. ESTILO TARJETA (CUANDO TIENE IMAGEN)
-          if (hasValidImage) {
-            return (
-              <article
-                key={art.id}
-                data-article-id={art.id}
-                onClick={() => handleOpenArticle(art)}
-                className={`relative rounded-2xl overflow-hidden aspect-[16/10] sm:aspect-[16/9] min-h-[235px] sm:min-h-[255px] bg-slate-900 border border-border-subtle hover:border-[#0f4c81]/60 shadow-md hover:shadow-xl cursor-pointer group select-none transition-all duration-300 ${
-                  isDimmed ? 'opacity-55 hover:opacity-100' : 'opacity-100'
-                }`}
-              >
-                {/* Imagen de fondo a tarjeta completa */}
-                <img
-                  src={art.thumbnail}
-                  alt={titleText}
-                  loading="lazy"
-                  decoding="async"
-                  onError={() => {
-                    setFailedImages((prev) => {
-                      const next = new Set(prev);
-                      next.add(art.id);
-                      return next;
-                    });
-                  }}
-                  className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
-                />
+          const handleInstagramClick = async (e: React.MouseEvent) => {
+            e.stopPropagation();
+            const result = await shareArticleToInstagram({
+              title: titleText,
+              description: excerptText,
+              source: art.groupedSources.join(', '),
+              pubDate: art.pubDate,
+              link: art.link,
+            });
+            if (result === 'copied') {
+              setCopiedInstagramId(art.id);
+              setTimeout(() => {
+                setCopiedInstagramId((curr) => (curr === art.id ? null : curr));
+              }, 2200);
+            }
+          };
 
-                {/* Leve sombreado general sobre la imagen para garantizar contraste */}
-                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/45 to-black/35 pointer-events-none" />
-
-                {/* Contenido superpuesto encima de la imagen */}
-                <div className="relative z-10 h-full w-full p-3.5 sm:p-4 flex flex-col justify-between gap-2">
-                  {/* Parte superior: Fuente + Fecha de emitida la noticia, y debajo de la fuente los 2 íconos chiquitos (WhatsApp y Telegram) + Check de leído */}
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="bg-black/55 backdrop-blur-[2px] px-2.5 py-1.5 rounded-xl border border-white/15 shadow-sm max-w-[82%]">
-                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] leading-tight tabular-nums">
-                        <span className="font-bold text-sky-300 truncate max-w-[180px]">
-                          {primarySource}
-                        </span>
-                        {art.groupedSources.length > 1 && (
-                          <span
-                            className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-white/15 text-white text-[10px] font-semibold shrink-0"
-                            title={`También en: ${art.groupedSources.slice(1).join(', ')}`}
-                          >
-                            <Layers className="w-2.5 h-2.5" />+{art.groupedSources.length - 1}
-                          </span>
-                        )}
-                        <span className="text-white/60">·</span>
-                        <time className="text-white/90 font-medium shrink-0">
-                          {issuedLabel}
-                        </time>
-                      </div>
-
-                      {/* Debajo de la fuente: los dos íconos chiquitos para compartir por WhatsApp y Telegram */}
-                      <div className="flex items-center gap-1.5 mt-1.5">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            window.open(
-                              `https://wa.me/?text=${encodeURIComponent(
-                                titleText + ' ' + art.link
-                              )}`,
-                              '_blank'
-                            );
-                          }}
-                          className="p-1 rounded-md bg-emerald-500/25 hover:bg-emerald-500 text-emerald-300 hover:text-white border border-emerald-400/30 transition-colors cursor-pointer"
-                          title="Compartir en WhatsApp"
-                          aria-label="Compartir en WhatsApp"
-                        >
-                          <MessageCircle className="w-3 h-3 stroke-[2]" />
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            shareToTelegram({
-                              url: art.link,
-                              title: titleText,
-                              excerpt: art.cleanDescription,
-                              source: art.groupedSources.join(', '),
-                              date: issuedLabel,
-                            });
-                          }}
-                          className="p-1 rounded-md bg-sky-500/25 hover:bg-sky-500 text-sky-300 hover:text-white border border-sky-400/30 transition-colors cursor-pointer"
-                          title={
-                            isValidUrl(art.link)
-                              ? 'Compartir en Telegram (Instant View)'
-                              : 'Compartir en Telegram'
-                          }
-                          aria-label="Compartir en Telegram"
-                        >
-                          <Send className="w-3 h-3 stroke-[2]" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Ícono de punto estilo checklist o tilde de leído */}
-                    <div className="shrink-0">
-                      {isRead ? (
-                        <span
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-emerald-500/90 text-white text-[10px] font-bold shadow-md backdrop-blur-xs border border-emerald-300/40"
-                          title="Nota completa leída"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5 stroke-[2.5]" />
-                          <span className="hidden xs:inline">Leído</span>
-                        </span>
-                      ) : (
-                        <span
-                          className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-black/55 border border-white/30 backdrop-blur-xs shadow-sm"
-                          title={isScrolled ? 'Artículo visto / escroleado' : 'Sin leer'}
-                        >
-                          <span
-                            className={`w-2 h-2 rounded-full ${
-                              isScrolled ? 'bg-white/45' : 'bg-sky-400'
-                            }`}
-                          />
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Parte inferior encima de la imagen con leve sombreado de fondo para resaltar el título */}
-                  <div className="bg-black/55 backdrop-blur-[2px] px-3 py-2.5 rounded-xl border border-white/10 shadow-sm">
-                    <h3 className="text-[15px] sm:text-[16px] font-bold text-white group-hover:text-sky-200 leading-snug line-clamp-3 transition-colors drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
-                      {titleText}
-                    </h3>
-                  </div>
-                </div>
-              </article>
-            );
-          }
-
-          // 2. ESTILO LISTA (EN EL CASO QUE NO TENGA IMAGEN)
           return (
             <article
               key={art.id}
               data-article-id={art.id}
               onClick={() => handleOpenArticle(art)}
-              className={`col-span-full bg-surface-elevated border border-border-subtle hover:border-[#0f4c81]/50 rounded-xl px-4 py-3 sm:px-5 sm:py-3.5 shadow-xs hover:shadow-md cursor-pointer group transition-all duration-300 flex items-start justify-between gap-3 ${
-                isDimmed ? 'opacity-55 hover:opacity-100' : 'opacity-100'
-              }`}
+              className={`bg-surface-elevated border border-border-subtle hover:border-[#0f4c81]/50 dark:hover:border-sky-400/50 rounded-xl overflow-hidden shadow-xs hover:shadow-lg cursor-pointer group flex flex-col justify-between transition-all duration-200 select-none ${
+                hasValidImage ? '' : 'min-h-[265px]'
+              } ${isDimmed ? 'opacity-65 hover:opacity-100' : 'opacity-100'}`}
             >
-              <div className="min-w-0 flex-1 flex flex-col gap-1">
-                {/* Fuente y fecha de emitida la noticia */}
-                <div className="flex flex-wrap items-center gap-2 text-[11px] sm:text-[12px] tabular-nums">
-                  <span className="font-bold text-[#0f4c81] dark:text-sky-400">
-                    {primarySource}
-                  </span>
-                  {art.groupedSources.length > 1 && (
-                    <span
-                      className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-surface-sunken text-text-secondary text-[10px] font-semibold"
-                      title={`También en: ${art.groupedSources.slice(1).join(', ')}`}
-                    >
-                      <Layers className="w-2.5 h-2.5" />+{art.groupedSources.length - 1}
+              {/* Parte superior: Imagen limpia 16:10 (si existe) + Cuerpo editorial estilo Inoreader */}
+              <div className="flex flex-col flex-1 min-h-0">
+                {hasValidImage && (
+                  <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-200 dark:bg-slate-900 shrink-0">
+                    <img
+                      src={art.thumbnail}
+                      alt={titleText}
+                      loading="lazy"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                      onError={() => {
+                        setFailedImages((prev) => {
+                          const next = new Set(prev);
+                          next.add(art.id);
+                          return next;
+                        });
+                      }}
+                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-500"
+                    />
+                    {isRead && (
+                      <span
+                        className="absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-600/90 text-white text-[10px] font-bold shadow-sm backdrop-blur-xs"
+                        title="Nota leída"
+                      >
+                        <CheckCircle2 className="w-3 h-3 stroke-[2.4]" />
+                        <span>Leído</span>
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <div className={`p-3.5 flex flex-col flex-1 ${hasValidImage ? 'gap-1.5' : 'gap-2'}`}>
+                  <h3 className="text-[14px] font-bold text-text-primary group-hover:text-[#0f4c81] dark:group-hover:text-sky-400 leading-snug line-clamp-3 transition-colors">
+                    {titleText}
+                  </h3>
+
+                  <div className="flex items-center gap-1.5 text-[11px] text-text-tertiary min-w-0">
+                    <span className="font-semibold text-text-secondary truncate">
+                      {primarySource}
                     </span>
+                    {art.groupedSources.length > 1 && (
+                      <span
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-surface-sunken text-text-secondary text-[10px] font-semibold shrink-0"
+                        title={`También en: ${art.groupedSources.slice(1).join(', ')}`}
+                      >
+                        <Layers className="w-2.5 h-2.5" />+{art.groupedSources.length - 1}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Cuando no tiene imagen, mostrar extracto limpio llenando la tarjeta al estilo Inoreader */}
+                  {!hasValidImage && excerptText && (
+                    <p className="text-[12px] text-text-secondary leading-relaxed line-clamp-5 mt-1">
+                      {excerptText}
+                    </p>
                   )}
-                  <span className="text-text-tertiary">·</span>
-                  <time className="text-text-tertiary font-medium">
-                    {issuedLabel}
+                </div>
+              </div>
+
+              {/* Barra inferior estilo Inoreader: tiempo transcurrido ("45m") a la izquierda + acciones compactas a la derecha */}
+              <div className="px-3.5 py-2.5 border-t border-border-subtle/70 flex items-center justify-between gap-2 bg-surface-sunken/25">
+                <div className="flex items-center gap-1.5 min-w-0 tabular-nums">
+                  {!isRead && (
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        isScrolled ? 'bg-slate-300 dark:bg-white/25' : 'bg-[#0f4c81] dark:bg-sky-400'
+                      }`}
+                      title={isScrolled ? 'Visto en scroll' : 'Sin leer'}
+                    />
+                  )}
+                  <time
+                    dateTime={art.pubDate}
+                    title={`Publicado: ${issuedLabel}`}
+                    className="text-[11px] font-semibold text-text-tertiary truncate"
+                  >
+                    {relativeAge}
                   </time>
                 </div>
 
-                {/* Debajo de la fuente: los dos íconos chiquitos para compartir por WhatsApp y Telegram */}
-                <div className="flex items-center gap-1.5 mt-0.5">
+                <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      window.open(
-                        `https://wa.me/?text=${encodeURIComponent(
-                          titleText + ' ' + art.link
-                        )}`,
-                        '_blank'
-                      );
+                      shareArticleToWhatsApp({
+                        title: titleText,
+                        description: excerptText,
+                        source: art.groupedSources.join(', '),
+                        pubDate: art.pubDate,
+                        link: art.link,
+                      });
                     }}
-                    className="p-1 rounded-md bg-emerald-500/10 hover:bg-emerald-500 text-emerald-600 dark:text-emerald-400 hover:text-white border border-emerald-500/25 transition-colors cursor-pointer"
+                    className="p-1.5 rounded-lg text-text-tertiary hover:text-emerald-600 hover:bg-emerald-500/10 transition-colors cursor-pointer"
                     title="Compartir en WhatsApp"
                     aria-label="Compartir en WhatsApp"
                   >
-                    <MessageCircle className="w-3 h-3 stroke-[2]" />
+                    <MessageCircle className="w-3.5 h-3.5 stroke-[1.8]" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleInstagramClick}
+                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                      isIgCopied
+                        ? 'text-emerald-600 bg-emerald-500/15'
+                        : 'text-text-tertiary hover:text-pink-600 hover:bg-pink-500/10'
+                    }`}
+                    title={isIgCopied ? 'Texto copiado para Instagram' : 'Compartir / copiar para Instagram'}
+                    aria-label="Compartir en Instagram"
+                  >
+                    {isIgCopied ? (
+                      <Check className="w-3.5 h-3.5 stroke-[2.2]" />
+                    ) : (
+                      <InstagramShareIcon className="w-3.5 h-3.5" />
+                    )}
                   </button>
 
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      shareToTelegram({
-                        url: art.link,
+                      shareArticleToTelegram({
                         title: titleText,
-                        excerpt: art.cleanDescription,
                         source: art.groupedSources.join(', '),
-                        date: issuedLabel,
+                        pubDate: art.pubDate,
+                        link: art.link,
                       });
                     }}
-                    className="p-1 rounded-md bg-sky-500/10 hover:bg-sky-500 text-sky-600 dark:text-sky-400 hover:text-white border border-sky-500/25 transition-colors cursor-pointer"
-                    title={
-                      isValidUrl(art.link)
-                        ? 'Compartir en Telegram (Instant View)'
-                        : 'Compartir en Telegram'
-                    }
+                    className="p-1.5 rounded-lg text-text-tertiary hover:text-sky-600 hover:bg-sky-500/10 transition-colors cursor-pointer"
+                    title="Compartir en Telegram"
                     aria-label="Compartir en Telegram"
                   >
-                    <Send className="w-3 h-3 stroke-[2]" />
+                    <Send className="w-3.5 h-3.5 stroke-[1.8]" />
                   </button>
+
+                  {art.link && (
+                    <a
+                      href={art.link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="p-1.5 rounded-lg text-text-tertiary hover:text-[#0f4c81] dark:hover:text-sky-400 hover:bg-surface-sunken transition-colors"
+                      title="Abrir en sitio original"
+                      aria-label="Abrir en sitio original"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5 stroke-[1.8]" />
+                    </a>
+                  )}
                 </div>
-
-                {/* Título de la noticia */}
-                <h3 className="text-[15px] sm:text-[16px] font-bold text-text-primary group-hover:text-[#0f4c81] dark:group-hover:text-sky-400 leading-snug mt-1 transition-colors">
-                  {titleText}
-                </h3>
-              </div>
-
-              {/* Ícono de punto estilo checklist o tilde de leído */}
-              <div className="shrink-0 pt-0.5">
-                {isRead ? (
-                  <span
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 text-[10px] font-bold"
-                    title="Nota completa leída"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5 stroke-[2.2]" />
-                    <span className="hidden xs:inline">Leído</span>
-                  </span>
-                ) : (
-                  <span
-                    className="inline-flex items-center justify-center w-5 h-5 rounded-full border border-slate-300 dark:border-white/20"
-                    title={isScrolled ? 'Artículo visto / escroleado' : 'Sin leer'}
-                  >
-                    <span
-                      className={`w-2 h-2 rounded-full ${
-                        isScrolled
-                          ? 'bg-slate-300 dark:bg-white/25'
-                          : 'bg-[#0f4c81] dark:bg-sky-400'
-                      }`}
-                    />
-                  </span>
-                )}
               </div>
             </article>
           );
         })}
       </div>
+
+      {/* Pie del scroll con contador y botón fijo para volver al inicio */}
+      {sortedArticles.length > 0 && onScrollToTop && (
+        <div className="flex flex-col items-center justify-center gap-3 pt-6 pb-4 mt-4 border-t border-border-subtle/80">
+          <span className="text-[11px] font-semibold uppercase tracking-widest text-text-tertiary tabular-nums">
+            Fin del feed · {sortedArticles.length} notas mostradas
+          </span>
+          <button
+            type="button"
+            onClick={onScrollToTop}
+            className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#0f4c81] hover:bg-[#0c3b66] text-white rounded-full text-xs font-bold uppercase tracking-wider shadow-md hover:shadow-lg transition-all active:scale-95 cursor-pointer"
+          >
+            <ArrowUp className="w-4 h-4" />
+            <span>Volver al inicio</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }
