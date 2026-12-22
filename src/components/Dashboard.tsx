@@ -165,6 +165,11 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
       .catch(err => console.warn('Could not load static articles.json:', err));
   }, [initialArticles, mergeArticles]);
 
+  const handleSocialArticlesSynced = React.useCallback((socialArticles: Article[]) => {
+    if (!Array.isArray(socialArticles) || socialArticles.length === 0) return;
+    setArticles(prev => mergeArticles(socialArticles, prev));
+  }, [mergeArticles]);
+
   const { isRefreshing: isOriginSyncing, triggerRefresh: triggerOriginSync } = useAutoRefresh(async () => {
     try {
       // Sincronización liviana y segura para límites de Cloudflare Workers (máx. 8 fuentes por solicitud)
@@ -1169,11 +1174,12 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                     />
                   )}
 
-                  {/* 4. UN SOLO MÓDULO DE REDES SOCIALES CON PESTAÑAS POR CUENTA (AUTOPLAY DESACTIVADO POR DEFECTO) */}
+                  {/* 4. UN SOLO MÓDULO DE REDES SOCIALES CON SCROLL VERTICAL ESTILO INOREADER Y SYNC EN VIVO */}
                   {activeTab === 'home' && (
-                    <HomeInstagramSection 
-                      articles={articles} 
-                      onViewFullFeed={() => setActiveTab('instagram')} 
+                    <HomeInstagramSection
+                      articles={articles}
+                      onViewFullFeed={() => setActiveTab('instagram')}
+                      onArticlesSynced={handleSocialArticlesSynced}
                     />
                   )}
                 </div>
@@ -1191,9 +1197,14 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                   {/* BOLETINES OFICIALES */}
                   {activeTab === 'boletines' && <BoletinesDashboard />}
 
-                  {/* REDES SOCIALES / INSTAGRAM */}
+                  {/* REDES SOCIALES / CUENTAS PÚBLICAS */}
                   {activeTab === 'instagram' && (
-                    <InstagramFeed articles={articles} feeds={feeds} />
+                    <InstagramFeed
+                      articles={articles}
+                      feeds={feeds}
+                      onArticlesSynced={handleSocialArticlesSynced}
+                      onScrollToTop={handleScrollFeedToTop}
+                    />
                   )}
 
                   {/* 5. REPORTS DASHBOARD (NEW) */}
@@ -2313,9 +2324,9 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
         )}
       </AnimatePresence>
 
-      {/* Botón flotante "Volver al inicio" para el scroll de feeds */}
+      {/* Botón flotante "Volver al inicio" para el scroll de feeds y redes sociales */}
       <AnimatePresence>
-        {showFeedBackToTop && (activeTab === 'home' || activeTab === 'explore') && !selectedArticle && !showTapasModal && (
+        {showFeedBackToTop && (activeTab === 'home' || activeTab === 'explore' || activeTab === 'instagram') && !selectedArticle && !showTapasModal && (
           <motion.button
             type="button"
             initial={{ opacity: 0, y: 16, scale: 0.9 }}
