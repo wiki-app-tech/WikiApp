@@ -11,6 +11,12 @@ import { useTheme } from 'next-themes';
 import { useAutoRefresh } from '@/hooks/useAutoRefresh';
 import { motion, AnimatePresence } from 'framer-motion';
 import dynamic from 'next/dynamic';
+import {
+  ChristmasStarlight,
+  ChristmasHeaderLights,
+  ChristmasSantaHat,
+  ChristmasFestiveBadge,
+} from './ChristmasTheme';
 
 const TabLoadingSkeleton = ({ title = "Cargando..." }: { title?: string }) => (
   <div className="w-full min-h-[420px] flex flex-col items-center justify-center bg-white/40 dark:bg-white/[0.02] backdrop-blur-md rounded-3xl border border-slate-200 dark:border-white/10 p-12 text-slate-500 dark:text-gray-400">
@@ -205,6 +211,26 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
   const feedsMap = useMemo(() => new globalThis.Map<string, FeedSource>(feeds.map(f => [f.id, f])), [feeds]);
 
   const [activeTab, setActiveTab] = useState('home');
+  const [christmasFx, setChristmasFx] = useState(true);
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem('wikiapp_xmas_fx');
+      if (saved === 'off') setChristmasFx(false);
+    } catch {
+      // ignore storage restrictions
+    }
+  }, []);
+  const toggleChristmasFx = () => {
+    setChristmasFx((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('wikiapp_xmas_fx', next ? 'on' : 'off');
+      } catch {
+        // ignore storage restrictions
+      }
+      return next;
+    });
+  };
   const mainScrollRef = useRef<HTMLDivElement>(null);
   const [showFeedBackToTop, setShowFeedBackToTop] = useState(false);
   const [readerIgCopied, setReaderIgCopied] = useState(false);
@@ -849,12 +875,15 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
 
   return (
     <div className="flex h-screen max-w-[100vw] bg-surface-primary text-text-primary font-sans overflow-hidden transition-colors duration-200 relative selection:bg-accent-primary/30">
-      {/* Animated Mesh Gradient Background - Subtle Luxury Gold & Plum Glows */}
-      <div className="absolute inset-0 z-0 opacity-20 dark:opacity-30 pointer-events-none overflow-hidden">
-        <div className="absolute -top-[20%] -left-[10%] w-[60%] h-[60%] bg-[#D4AF37]/[0.09] dark:bg-[#D4AF37]/[0.12] rounded-full blur-[140px] animate-pulse"></div>
-        <div className="absolute top-[30%] -right-[10%] w-[50%] h-[50%] bg-[#4A2E35]/[0.08] dark:bg-[#4A2E35]/[0.14] rounded-full blur-[120px] animate-pulse [animation-delay:2s]"></div>
-        <div className="absolute -bottom-[20%] left-[20%] w-[50%] h-[50%] bg-[#1B263B]/[0.06] dark:bg-[#1B263B]/[0.12] rounded-full blur-[120px] animate-pulse [animation-delay:4s]"></div>
+      {/* Animated Mesh Gradient Background - Subtle Festive Winter & Gold Glows */}
+      <div className="absolute inset-0 z-0 opacity-25 dark:opacity-30 pointer-events-none overflow-hidden">
+        <div className="absolute -top-[20%] -left-[10%] w-[60%] h-[60%] bg-[#D4AF37]/[0.10] dark:bg-[#D4AF37]/[0.12] rounded-full blur-[140px] animate-pulse"></div>
+        <div className="absolute top-[25%] -right-[10%] w-[50%] h-[50%] bg-[#dc2626]/[0.06] dark:bg-[#dc2626]/[0.12] rounded-full blur-[130px] animate-pulse [animation-delay:2s]"></div>
+        <div className="absolute -bottom-[20%] left-[20%] w-[50%] h-[50%] bg-[#059669]/[0.06] dark:bg-[#059669]/[0.10] rounded-full blur-[130px] animate-pulse [animation-delay:4s]"></div>
       </div>
+
+      {/* Estrellas y destellos cálidos de Navidad de verano (desactivables desde la insignia "Felices Fiestas") */}
+      <ChristmasStarlight enabled={christmasFx} />
 
 
       
@@ -867,8 +896,9 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
         className="bg-surface-elevated/80 backdrop-blur-2xl border-r border-border-subtle hidden lg:flex flex-col items-center shrink-0 z-50 py-4 gap-6 overflow-hidden shadow-premium transition-all duration-300 ease-in-out"
       >
         <div className="flex items-center gap-4 w-full px-4 mb-4">
-          <div className="cursor-pointer group hover:scale-105 transition-transform shrink-0">
+          <div className="relative cursor-pointer group hover:scale-105 transition-transform shrink-0">
             <WikiAppLogo className="w-10 h-10 drop-shadow-[0_0_10px_rgba(30,115,190,0.25)]" />
+            <ChristmasSantaHat className="w-6 h-5 absolute -top-2.5 -left-1.5" />
           </div>
           <AnimatePresence>
             {isSidebarExpanded && (
@@ -944,20 +974,23 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
       <main className="flex-1 flex flex-col min-w-0 relative">
         
         {/* CABECERA PRINCIPAL: WikiApp TDF — Información al día */}
-        <div className="px-3 py-2.5 md:px-6 shrink-0 z-40 sticky top-0 bg-surface-elevated/95 backdrop-blur-md border-b border-border-subtle safe-top">
+        <div className="relative px-3 py-2.5 md:px-6 shrink-0 z-40 sticky top-0 bg-gradient-to-r from-white/95 via-slate-50/95 to-red-50/35 backdrop-blur-md border-b border-red-200/45 safe-top">
+            <ChristmasHeaderLights enabled={christmasFx} />
             <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-3">
-                   <div className="lg:hidden mr-1 shrink-0">
+                   <div className="relative lg:hidden mr-1 shrink-0">
                       <WikiAppLogo className="w-9 h-9" />
+                      <ChristmasSantaHat className="w-5 h-4 absolute -top-2 -left-1" />
                    </div>
-                   <div className="flex flex-col md:flex-row md:items-baseline gap-0.5 md:gap-2.5">
+                   <div className="flex flex-col md:flex-row md:items-center gap-0.5 md:gap-2.5">
                       <h1 className="text-[20px] md:text-[24px] font-bold text-text-primary tracking-tight">
                          WikiApp <span className="text-[#0f4c81] dark:text-sky-400">TDF</span>
                       </h1>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-[12px] md:text-[14px] font-semibold text-text-secondary">
                             — Información al día
                         </span>
+                        <ChristmasFestiveBadge enabled={christmasFx} onToggle={toggleChristmasFx} />
                       </div>
                    </div>
                 </div>

@@ -213,3 +213,87 @@ iframe, embed, object, video {
 .btn-brand-tdf:hover {
   background-color: #0c3b66;
 }
+
+/* ═══════════════════════════════════════
+   ANIMACIONES NAVIDEÑAS SUTILES (GPU-ONLY)
+   ═══════════════════════════════════════ */
+
+@keyframes xmas-sparkle-glow {
+  0%, 100% {
+    opacity: 0.08;
+    transform: scale(0.65) rotate(0deg);
+  }
+  50% {
+    opacity: 0.62;
+    transform: scale(1.12) rotate(18deg);
+  }
+}
+
+@keyframes xmas-bulb-twinkle {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes xmas-star-twinkle {
+  0%, 100% {
+    opacity: 0.7;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+}
+
+@keyframes xmas-hat-sway {
+  0%, 100% {
+    transform: rotate(-10deg);
+  }
+  50% {
+    transform: rotate(-4deg);
+  }
+}
+
+.xmas-sparkle {
+  position: absolute;
+  will-change: transform, opacity;
+  animation-name: xmas-sparkle-glow;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+}
+
+.xmas-bulb {
+  will-change: opacity, transform;
+  animation-name: xmas-bulb-twinkle;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+}
+
+.xmas-star-twinkle {
+  transform-origin: center;
+  animation: xmas-star-twinkle 2.8s ease-in-out infinite;
+}
+
+.xmas-hat-sway {
+  transform-origin: 40% 85%;
+  animation: xmas-hat-sway 4.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xmas-motion-safe,
+  .xmas-sparkle,
+  .xmas-bulb,
+  .xmas-star-twinkle,
+  .xmas-hat-sway {
+    animation: none !important;
+  }
+  .xmas-motion-safe {
+    display: none !important;
+  }
+}
