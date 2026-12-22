@@ -33,9 +33,27 @@ import {
   ZoomOut,
   ChevronLeft,
   Printer,
-  RefreshCw
+  RefreshCw,
+  ArrowUp,
+  MessageCircle,
+  Radio
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import {
+  formatRelativeAge,
+  shareArticleToWhatsApp,
+  shareArticleToTelegram,
+  shareArticleToInstagram
+} from '@/utils/shareArticle';
+import type { LiveBulletinPublication, OfficialPublisherId } from '@/app/api/boletines-live/route';
+
+const IgMiniIcon = ({ className = 'w-3.5 h-3.5' }: { className?: string }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+    <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
+    <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
+    <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
+  </svg>
+);
 
 interface PoliceAnalysis {
   norma: string;
@@ -74,9 +92,47 @@ interface LegalDocItem {
   flag?: string;
 }
 
-export default function BoletinesDashboard() {
+export default function BoletinesDashboard({ onScrollToTop }: { onScrollToTop?: () => void } = {}) {
   const [activeMainTab, setActiveMainTab] = useState<'boletines' | 'guia_legal' | 'busqueda_boletines'>('boletines');
   
+  // Boletines en vivo por sitio oficial
+  const [liveByPublisher, setLiveByPublisher] = useState<Partial<Record<OfficialPublisherId, LiveBulletinPublication>>>({});
+  const [liveItems, setLiveItems] = useState<LiveBulletinPublication[]>([]);
+  const [loadingLive, setLoadingLive] = useState<boolean>(true);
+  const [liveLastUpdated, setLiveLastUpdated] = useState<string>('');
+  const [copiedIgId, setCopiedIgId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  const fetchLiveBulletins = React.useCallback(async (force = false) => {
+    setLoadingLive(true);
+    try {
+      const res = await fetch(force ? '/api/boletines-live?force=1' : '/api/boletines-live', { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = await res.json();
+      if (json?.success) {
+        setLiveByPublisher(json.latestByPublisher || {});
+        setLiveItems(Array.isArray(json.items) ? json.items : []);
+        setLiveLastUpdated(
+          new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }) + ' hs'
+        );
+      }
+    } catch (err) {
+      console.warn('Could not load /api/boletines-live:', err);
+    } finally {
+      setLoadingLive(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchLiveBulletins(false);
+    const poll = setInterval(() => fetchLiveBulletins(false), 5 * 60 * 1000);
+    const clock = setInterval(() => setNowMs(Date.now()), 60 * 1000);
+    return () => {
+      clearInterval(poll);
+      clearInterval(clock);
+    };
+  }, [fetchLiveBulletins]);
+
   // Boletines state
   const [activePublisher, setActivePublisher] = useState<string>('all');
   const [searchTerm, setSearchTerm] = useState<string>('');
@@ -91,6 +147,10 @@ export default function BoletinesDashboard() {
   
   // Drive repositories URLs & 2026 Monthly Folders
   const MONTHLY_FOLDERS_2026 = [
+    { month: '12', name: 'Diciembre 2026', folderId: '1O9_Tpzz9GeaU9vSErQaKQkt-MWdgTD2x', url: 'https://drive.google.com/drive/folders/1O9_Tpzz9GeaU9vSErQaKQkt-MWdgTD2x?usp=sharing' },
+    { month: '11', name: 'Noviembre 2026', folderId: '1asunvyfdGFgXDh9YI3F0qQL4UgdzJlXZ', url: 'https://drive.google.com/drive/folders/1asunvyfdGFgXDh9YI3F0qQL4UgdzJlXZ?usp=sharing' },
+    { month: '10', name: 'Octubre 2026', folderId: '1EeNy3W0yKZzX9c1hXfwBKZDvLEIVJAdk', url: 'https://drive.google.com/drive/folders/1EeNy3W0yKZzX9c1hXfwBKZDvLEIVJAdk?usp=sharing' },
+    { month: '09', name: 'Septiembre 2026', folderId: '127YFbPtkOMXjGYwr2NaxZX4jygh9UfLn', url: 'https://drive.google.com/drive/folders/127YFbPtkOMXjGYwr2NaxZX4jygh9UfLn?usp=sharing' },
     { month: '08', name: 'Agosto 2026', folderId: '1ZBzjN-hTqSHVCQ5oS8sKqcXNBg-U28iR', url: 'https://drive.google.com/drive/folders/1ZBzjN-hTqSHVCQ5oS8sKqcXNBg-U28iR?usp=sharing' },
     { month: '07', name: 'Julio 2026', folderId: '1uxoaCpOt2nL6cnHX5zWuf4v5CsK6kBEX', url: 'https://drive.google.com/drive/folders/1uxoaCpOt2nL6cnHX5zWuf4v5CsK6kBEX?usp=sharing' },
     { month: '06', name: 'Junio 2026', folderId: '1uqbg-8oOVfC9B7E850YIsRm7aiCyEUmf', url: 'https://drive.google.com/drive/folders/1uqbg-8oOVfC9B7E850YIsRm7aiCyEUmf?usp=sharing' },
@@ -102,8 +162,8 @@ export default function BoletinesDashboard() {
   ];
 
   const tdfDriveFolderUrl = 'https://drive.google.com/drive/folders/12GrKybtm4cWyS6Ib_DnbwKAQ6JvQHCU6?usp=sharing';
-  const tdfLatestDriveFolderUrl = 'https://drive.google.com/drive/folders/1ZBzjN-hTqSHVCQ5oS8sKqcXNBg-U28iR?usp=sharing';
-  const [driveFolderId, setDriveFolderId] = useState<string>('1ZBzjN-hTqSHVCQ5oS8sKqcXNBg-U28iR');
+  const tdfLatestDriveFolderUrl = 'https://drive.google.com/drive/folders/1O9_Tpzz9GeaU9vSErQaKQkt-MWdgTD2x?usp=sharing';
+  const [driveFolderId, setDriveFolderId] = useState<string>('1O9_Tpzz9GeaU9vSErQaKQkt-MWdgTD2x');
   const [selectedDriveMonth, setSelectedDriveMonth] = useState<string>('all');
   const [isSyncingDrive, setIsSyncingDrive] = useState<boolean>(false);
   const [lastDriveSyncTime, setLastDriveSyncTime] = useState<string>('En tiempo real');
@@ -1060,31 +1120,48 @@ export default function BoletinesDashboard() {
       {activeMainTab === 'boletines' && (
         <>
           {/* HEADER */}
-          <header className="flex flex-col gap-2">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-blue-600/20 flex items-center justify-center">
-                <BookOpen className="w-5 h-5 text-blue-500" />
+          <header className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center gap-3 flex-wrap">
+                <div className="w-10 h-10 rounded-2xl bg-blue-600/20 flex items-center justify-center shrink-0">
+                  <BookOpen className="w-5 h-5 text-blue-500" />
+                </div>
+                <h1 className="text-2xl md:text-3xl font-black text-slate-900 dark:text-white tracking-tighter uppercase font-display">
+                  Digesto & Boletines Oficiales
+                </h1>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  {loadingLive ? 'Consultando sitios...' : `En vivo${liveLastUpdated ? ` · ${liveLastUpdated}` : ''}`}
+                </span>
               </div>
-              <h1 className="text-2xl md:text-3xl font-black text-slate-900 dark:text-white tracking-tighter uppercase font-display">
-                Digesto & Boletines Oficiales
-              </h1>
+              <p className="text-slate-500 dark:text-gray-400 text-sm max-w-2xl">
+                Cada sitio oficial muestra automáticamente su última publicación vigente, junto con un scroll unificado de boletines y normativa de la Provincia, Legislatura y Municipios.
+              </p>
             </div>
-            <p className="text-slate-500 dark:text-gray-400 text-sm max-w-2xl">
-              Portal de búsqueda y consulta unificada de Leyes, Decretos, Resoluciones, Ordenanzas y Circulares de carácter Nacional, Provincial y Municipal (incluyendo la integración directa con SILP LegisTDF y archivos de la Provincia y Municipios).
-            </p>
+
+            <button
+              type="button"
+              onClick={() => fetchLiveBulletins(true)}
+              disabled={loadingLive}
+              className="self-start md:self-center inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-white dark:bg-[#141416] border border-slate-200 dark:border-white/10 hover:border-blue-500/40 text-slate-700 dark:text-gray-200 shadow-xs active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-blue-500 ${loadingLive ? 'animate-spin' : ''}`} />
+              <span>{loadingLive ? 'Actualizando...' : 'Actualizar sitios oficiales'}</span>
+            </button>
           </header>
 
-          {/* PORTALS CARD SECTION */}
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 md:gap-6">
+          {/* PORTALS CARD SECTION — CADA SITIO OFICIAL CON SU ÚLTIMA PUBLICACIÓN EN VIVO */}
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 md:gap-5">
             {publishersInfo.map((pub, idx) => {
               const Icon = pub.icon;
               const isActive = activePublisher === pub.id;
+              const latestPub = liveByPublisher[pub.id as OfficialPublisherId];
               return (
                 <motion.div
                   key={pub.id}
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: idx * 0.05 }}
+                  transition={{ delay: idx * 0.04 }}
                   onClick={() => {
                     setActivePublisher(pub.id);
                     if (pub.id === 'provincia') {
@@ -1092,46 +1169,111 @@ export default function BoletinesDashboard() {
                       setSelectedYear('all');
                     }
                   }}
-                  className={`bg-white dark:bg-[#0e0e0e] border rounded-[2rem] p-5 md:p-6 shadow-xl flex flex-col justify-between hover:border-blue-500/20 transition-all group hover-lift relative overflow-hidden cursor-pointer ${
+                  className={`bg-white dark:bg-[#0e0e0e] border rounded-2xl p-5 shadow-sm hover:shadow-lg flex flex-col justify-between hover:border-blue-500/40 transition-all group relative overflow-hidden cursor-pointer ${
                     isActive ? 'border-blue-500 ring-2 ring-blue-500/20' : 'border-slate-200 dark:border-[#1f1f1f]'
                   }`}
                 >
-                  <div className="absolute inset-0 bg-gradient-to-br from-blue-500/0 via-blue-500/0 to-blue-500/[0.02] dark:to-blue-500/[0.03] opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none" />
-
                   <div>
-                    <div className="flex items-center justify-between mb-4">
-                      <div className={`w-12 h-12 rounded-2xl bg-gradient-to-br ${pub.color} flex items-center justify-center text-white font-black text-base shadow-lg shadow-blue-500/10`}>
+                    <div className="flex items-center justify-between mb-3">
+                      <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${pub.color} flex items-center justify-center text-white shadow-sm`}>
                         <Icon className="w-5 h-5 text-white" />
                       </div>
                       <span className={`text-[9px] font-black uppercase tracking-widest px-2.5 py-1 rounded-md ${pub.badgeColor}`}>
                         {pub.short}
                       </span>
                     </div>
-                    
-                    <h3 className="text-[14px] font-black text-slate-900 dark:text-white uppercase tracking-wide group-hover:text-blue-500 transition-colors mb-2">
+
+                    <h3 className="text-[14px] font-black text-slate-900 dark:text-white uppercase tracking-wide group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors mb-1.5">
                       {pub.name}
                     </h3>
-                    <p className="text-xs text-slate-500 dark:text-gray-400 leading-relaxed mb-4">
+                    <p className="text-xs text-slate-500 dark:text-gray-400 leading-relaxed mb-3 line-clamp-2">
                       {pub.desc}
                     </p>
+
+                    {/* ÚLTIMA PUBLICACIÓN EN VIVO DEL SITIO OFICIAL */}
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="rounded-xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200/90 dark:border-white/10 p-3 mb-3 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[9px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                          <Radio className="w-3 h-3 animate-pulse" />
+                          Última publicación oficial
+                        </span>
+                        {latestPub && (
+                          <span className="text-[10px] font-mono font-bold text-slate-500 dark:text-gray-400 tabular-nums">
+                            {latestPub.isoDate ? formatRelativeAge(latestPub.isoDate, nowMs) : latestPub.date}
+                          </span>
+                        )}
+                      </div>
+
+                      {loadingLive && !latestPub ? (
+                        <div className="flex items-center gap-2 text-[11px] text-slate-400 py-1">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500" />
+                          <span>Consultando última edición en el portal...</span>
+                        </div>
+                      ) : latestPub ? (
+                        <>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-[11px] font-black text-blue-600 dark:text-blue-400 font-mono">
+                              {latestPub.number}
+                            </span>
+                            {latestPub.date && (
+                              <span className="text-[10px] text-slate-400 font-mono">· {latestPub.date}</span>
+                            )}
+                          </div>
+                          <p className="text-xs font-semibold text-slate-800 dark:text-gray-200 leading-snug line-clamp-2">
+                            {latestPub.title}
+                          </p>
+                          <div className="pt-1 flex items-center justify-between gap-2">
+                            <a
+                              href={latestPub.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline"
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                              <span>{latestPub.isPdf ? 'Abrir PDF oficial' : 'Ver última publicación'}</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                shareArticleToWhatsApp({
+                                  title: `${latestPub.number} — ${latestPub.title}`,
+                                  description: latestPub.summary,
+                                  source: latestPub.publisherName,
+                                  pubDate: latestPub.isoDate,
+                                  link: latestPub.url,
+                                })
+                              }
+                              className="p-1 rounded-md text-slate-400 hover:text-emerald-600 hover:bg-emerald-500/10 transition-colors cursor-pointer"
+                              title="Compartir última publicación en WhatsApp"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <p className="text-[11px] text-slate-400">
+                          Ingresá al portal oficial para consultar el último boletín publicado.
+                        </p>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="pt-4 border-t border-slate-100 dark:border-white/5 flex flex-col gap-3" onClick={(e) => e.stopPropagation()}>
-                    <div className="flex items-center gap-2 text-[10px] text-slate-400">
-                      <Info className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-                      <span className="truncate">Acceso: {pub.system}</span>
-                    </div>
+                  <div className="pt-3 border-t border-slate-100 dark:border-white/5 flex flex-col gap-2" onClick={(e) => e.stopPropagation()}>
                     <div className="flex gap-2">
                       <button
-                        onClick={() => window.open(pub.url, '_blank')}
-                        className="flex-1 flex items-center justify-center gap-2 py-3 px-3 bg-slate-50 hover:bg-blue-600/10 dark:bg-white/5 dark:hover:bg-blue-500/10 text-slate-700 dark:text-gray-300 hover:text-blue-500 dark:hover:text-blue-400 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all border border-slate-200 dark:border-white/10"
+                        onClick={() => window.open(latestPub?.portalUrl || pub.url, '_blank', 'noopener,noreferrer')}
+                        className="flex-1 flex items-center justify-center gap-2 py-2.5 px-3 bg-slate-50 hover:bg-blue-600/10 dark:bg-white/5 dark:hover:bg-blue-500/10 text-slate-700 dark:text-gray-300 hover:text-blue-500 dark:hover:text-blue-400 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all border border-slate-200 dark:border-white/10 cursor-pointer"
                       >
                         Portal Oficial <ExternalLink className="w-3.5 h-3.5" />
                       </button>
                       {pub.id === 'provincia' && (
                         <button
                           onClick={() => { setActivePublisher('provincia'); setTdfExplorerMode('drive'); }}
-                          className="flex items-center justify-center p-3 bg-blue-500/10 dark:bg-blue-500/20 text-blue-600 dark:text-blue-400 hover:bg-blue-600 hover:text-white rounded-xl transition-all border border-blue-500/25"
+                          className="flex items-center justify-center p-2.5 bg-blue-500/10 dark:bg-blue-500/20 text-blue-600 dark:text-blue-400 hover:bg-blue-600 hover:text-white rounded-xl transition-all border border-blue-500/25 cursor-pointer"
                           title="Explorar Carpeta de Google Drive"
                         >
                           <FolderOpen className="w-4 h-4" />
@@ -1143,6 +1285,220 @@ export default function BoletinesDashboard() {
               );
             })}
           </div>
+
+          {/* SCROLL CONTINUO DE PRINCIPIO A FIN CON TODAS LAS ÚLTIMAS PUBLICACIONES EN VIVO DE LOS SITIOS OFICIALES */}
+          <section className="space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white dark:bg-[#0e0e0e] border border-slate-200 dark:border-[#1f1f1f] rounded-2xl p-4 shadow-xs">
+              <div className="flex items-center gap-2 overflow-x-auto pb-1 lg:pb-0 scrollbar-hide">
+                <button
+                  type="button"
+                  onClick={() => setActivePublisher('all')}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+                    activePublisher === 'all'
+                      ? 'bg-[#0f4c81] text-white shadow-xs'
+                      : 'bg-slate-100 dark:bg-white/5 text-slate-600 dark:text-gray-300 hover:bg-slate-200/70'
+                  }`}
+                >
+                  Todos ({liveItems.length})
+                </button>
+                {publishersInfo.map((pub) => {
+                  const count = liveItems.filter((i) => i.publisher === pub.id).length;
+                  const active = activePublisher === pub.id;
+                  return (
+                    <button
+                      key={`filter-${pub.id}`}
+                      type="button"
+                      onClick={() => {
+                        setActivePublisher(pub.id);
+                        if (pub.id === 'provincia') {
+                          setTdfExplorerMode('native');
+                          setSelectedYear('all');
+                        }
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer border ${
+                        active
+                          ? 'bg-[#0f4c81] text-white border-[#0f4c81]'
+                          : 'bg-slate-50 dark:bg-white/5 text-slate-600 dark:text-gray-300 border-slate-200 dark:border-white/10 hover:border-blue-500/30'
+                      }`}
+                    >
+                      {pub.short} {count > 0 ? `(${count})` : ''}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="relative w-full lg:w-72 shrink-0">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Filtrar boletines en vivo..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="w-full pl-9 pr-4 py-2 rounded-xl text-xs bg-slate-50 dark:bg-black/40 border border-slate-200 dark:border-white/10 text-slate-800 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                />
+              </div>
+            </div>
+
+            {(() => {
+              const filteredLive = liveItems.filter((item) => {
+                const matchPub = activePublisher === 'all' || item.publisher === activePublisher;
+                const q = searchTerm.trim().toLowerCase();
+                const matchSearch =
+                  !q ||
+                  item.title.toLowerCase().includes(q) ||
+                  item.number.toLowerCase().includes(q) ||
+                  item.publisherName.toLowerCase().includes(q) ||
+                  (item.summary || '').toLowerCase().includes(q);
+                return matchPub && matchSearch;
+              });
+
+              if (loadingLive && liveItems.length === 0) {
+                return (
+                  <div className="w-full py-12 flex flex-col items-center justify-center gap-3 bg-white dark:bg-[#0e0e0e] border border-slate-200 dark:border-[#1f1f1f] rounded-2xl">
+                    <Loader2 className="w-7 h-7 text-blue-500 animate-spin" />
+                    <span className="text-xs font-bold uppercase tracking-widest text-slate-500">
+                      Extrayendo últimas publicaciones de los 6 sitios oficiales...
+                    </span>
+                  </div>
+                );
+              }
+
+              if (filteredLive.length === 0) return null;
+
+              return (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                    {filteredLive.map((item) => {
+                      const pubMeta = publishersInfo.find((p) => p.id === item.publisher);
+                      const ageLabel = item.isoDate ? formatRelativeAge(item.isoDate, nowMs) : item.date;
+                      const isIgCopied = copiedIgId === item.id;
+
+                      return (
+                        <article
+                          key={item.id}
+                          onClick={() => window.open(item.url, '_blank', 'noopener,noreferrer')}
+                          className="bg-white dark:bg-[#0e0e0e] border border-slate-200 dark:border-[#1f1f1f] hover:border-blue-500/50 rounded-xl overflow-hidden shadow-xs hover:shadow-lg cursor-pointer group flex flex-col justify-between transition-all min-h-[210px]"
+                        >
+                          <div className="p-4 flex flex-col gap-2 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md ${pubMeta?.badgeColor || 'bg-blue-500/10 text-blue-500'}`}>
+                                {pubMeta?.short || item.publisher}
+                              </span>
+                              <span className="text-[11px] font-mono font-black text-blue-600 dark:text-blue-400">
+                                {item.number}
+                              </span>
+                            </div>
+
+                            <h3 className="text-[14px] font-bold text-slate-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-blue-400 leading-snug line-clamp-3 transition-colors">
+                              {item.title}
+                            </h3>
+
+                            {item.summary && (
+                              <p className="text-[12px] text-slate-500 dark:text-gray-400 leading-relaxed line-clamp-3">
+                                {item.summary}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="px-4 py-2.5 border-t border-slate-100 dark:border-white/5 bg-slate-50/70 dark:bg-white/[0.02] flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-slate-500 dark:text-gray-400 tabular-nums truncate" title={item.date}>
+                              {ageLabel} {item.date && item.isoDate ? `· ${item.date}` : ''}
+                            </span>
+
+                            <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  shareArticleToWhatsApp({
+                                    title: `${item.number} — ${item.title}`,
+                                    description: item.summary,
+                                    source: item.publisherName,
+                                    pubDate: item.isoDate,
+                                    link: item.url,
+                                  })
+                                }
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-600 hover:bg-emerald-500/10 transition-colors cursor-pointer"
+                                title="Compartir en WhatsApp"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const res = await shareArticleToInstagram({
+                                    title: `${item.number} — ${item.title}`,
+                                    description: item.summary,
+                                    source: item.publisherName,
+                                    pubDate: item.isoDate,
+                                    link: item.url,
+                                  });
+                                  if (res === 'copied') {
+                                    setCopiedIgId(item.id);
+                                    setTimeout(() => setCopiedIgId((c) => (c === item.id ? null : c)), 2200);
+                                  }
+                                }}
+                                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                                  isIgCopied
+                                    ? 'text-emerald-600 bg-emerald-500/15'
+                                    : 'text-slate-400 hover:text-pink-600 hover:bg-pink-500/10'
+                                }`}
+                                title={isIgCopied ? 'Copiado para Instagram' : 'Compartir / copiar para Instagram'}
+                              >
+                                {isIgCopied ? <Check className="w-3.5 h-3.5" /> : <IgMiniIcon className="w-3.5 h-3.5" />}
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  shareArticleToTelegram({
+                                    title: `${item.number} — ${item.title}`,
+                                    source: item.publisherName,
+                                    pubDate: item.isoDate,
+                                    link: item.url,
+                                  })
+                                }
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-sky-600 hover:bg-sky-500/10 transition-colors cursor-pointer"
+                                title="Compartir en Telegram"
+                              >
+                                <Send className="w-3.5 h-3.5" />
+                              </button>
+
+                              <a
+                                href={item.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-500/10 transition-colors"
+                                title={item.isPdf ? 'Abrir PDF oficial' : 'Abrir publicación'}
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                              </a>
+                            </div>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+
+                  {onScrollToTop && (
+                    <div className="flex flex-col items-center justify-center gap-3 pt-5 pb-3 border-t border-slate-200/80 dark:border-white/10">
+                      <span className="text-[11px] font-semibold uppercase tracking-widest text-slate-400 tabular-nums">
+                        Fin del listado en vivo · {filteredLive.length} publicaciones oficiales
+                      </span>
+                      <button
+                        type="button"
+                        onClick={onScrollToTop}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#0f4c81] hover:bg-[#0c3b66] text-white rounded-full text-xs font-bold uppercase tracking-wider shadow-md hover:shadow-lg transition-all active:scale-95 cursor-pointer"
+                      >
+                        <ArrowUp className="w-4 h-4" />
+                        <span>Volver al inicio</span>
+                      </button>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+          </section>
 
           {/* TDF GOVERNMENT BULLETINS CUSTOM EXPLORER */}
           {activePublisher === 'provincia' && (

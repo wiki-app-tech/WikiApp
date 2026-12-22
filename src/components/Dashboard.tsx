@@ -1195,7 +1195,9 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                   {activeTab === 'radio' && <RadioDashboard />}
 
                   {/* BOLETINES OFICIALES */}
-                  {activeTab === 'boletines' && <BoletinesDashboard />}
+                  {activeTab === 'boletines' && (
+                    <BoletinesDashboard onScrollToTop={handleScrollFeedToTop} />
+                  )}
 
                   {/* REDES SOCIALES / CUENTAS PÚBLICAS */}
                   {activeTab === 'instagram' && (
@@ -2324,9 +2326,9 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
         )}
       </AnimatePresence>
 
-      {/* Botón flotante "Volver al inicio" para el scroll de feeds y redes sociales */}
+      {/* Botón flotante "Volver al inicio" para el scroll de feeds, redes sociales y boletines */}
       <AnimatePresence>
-        {showFeedBackToTop && (activeTab === 'home' || activeTab === 'explore' || activeTab === 'instagram') && !selectedArticle && !showTapasModal && (
+        {showFeedBackToTop && (activeTab === 'home' || activeTab === 'explore' || activeTab === 'instagram' || activeTab === 'boletines') && !selectedArticle && !showTapasModal && (
           <motion.button
             type="button"
             initial={{ opacity: 0, y: 16, scale: 0.9 }}
