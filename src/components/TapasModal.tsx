@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, ZoomIn, ZoomOut, RotateCcw, ChevronLeft, ChevronRight, Download, ExternalLink, Loader2, Globe, Flag, Map, MessageCircle, Send } from 'lucide-react';
+import { X, ZoomIn, ZoomOut, RotateCcw, ChevronLeft, ChevronRight, Download, ExternalLink, Loader2, Globe, Flag, Map, MessageCircle, Send, ArrowUp } from 'lucide-react';
 import { isValidUrl } from '@/utils/telegramInstantView';
 
 interface TapasItem {
@@ -30,6 +30,8 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
 
   const [activeCategory, setActiveCategory] = useState<'internacionales' | 'nacionales' | 'provinciales'>('internacionales');
   const [selectedItemIndex, setSelectedItemIndex] = useState<number | null>(null);
+  const [showBackToTop, setShowBackToTop] = useState(false);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   
   // Zoom & Pan state for the detail viewer
   const [zoom, setZoom] = useState(1);
@@ -64,6 +66,18 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
     setZoom(1);
     setPan({ x: 0, y: 0 });
   }, [selectedItemIndex, activeCategory]);
+
+  // Reset vertical scroll to top when switching category or opening modal
+  useEffect(() => {
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTo({ top: 0, behavior: 'auto' });
+    }
+    setShowBackToTop(false);
+  }, [activeCategory, isOpen]);
+
+  const handleScrollToTop = () => {
+    scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   // Keyboard navigation & zoom
   useEffect(() => {
@@ -157,26 +171,47 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
     }
   };
 
-  // Helper to trigger direct image download
+  // Convierte cualquier coverUrl a URL absoluta (soporta rutas /api/tapas/image.jpg?url=...)
+  const resolveAbsoluteCoverUrl = (coverUrl: string, fallbackUrl: string) => {
+    if (!coverUrl) return fallbackUrl;
+    if (coverUrl.startsWith('/') && typeof window !== 'undefined') {
+      return `${window.location.origin}${coverUrl}`;
+    }
+    return isValidUrl(coverUrl) ? coverUrl : fallbackUrl;
+  };
+
+  // Devuelve la URL proxied en mismo origen para descargar/compartir como archivo JPG sin bloqueo CORS
+  const getProxiedJpgUrl = (coverUrl: string) => {
+    if (!coverUrl) return '';
+    if (coverUrl.startsWith('/api/tapas/image.jpg')) return coverUrl;
+    if (isValidUrl(coverUrl)) {
+      return `/api/tapas/image.jpg?url=${encodeURIComponent(coverUrl)}`;
+    }
+    return coverUrl;
+  };
+
+  // Helper to trigger direct JPG image download
   const handleDownload = async (url: string, filename: string) => {
     try {
-      const res = await fetch(url);
+      const fetchUrl = getProxiedJpgUrl(url);
+      const res = await fetch(fetchUrl);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const blob = await res.blob();
       const blobUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = blobUrl;
-      link.download = filename;
+      link.download = filename.endsWith('.jpg') ? filename : `${filename}.jpg`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       URL.revokeObjectURL(blobUrl);
     } catch (e) {
       // Fallback: open in new tab
-      window.open(url, '_blank');
+      window.open(url, '_blank', 'noopener,noreferrer');
     }
   };
 
-  // Helper unificado para compartir solo Portada del día + Nombre del diario + Fecha
+  // Helper unificado para compartir solo Portada del día + Nombre del diario + Fecha como JPG
   const shareCover = async (item: TapasItem, platform: 'whatsapp' | 'telegram') => {
     const shareText = [
       '📰 Portada del día',
@@ -184,21 +219,23 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
       `📅 ${item.date}`
     ].join('\n');
 
-    const coverLink = isValidUrl(item.coverUrl) ? item.coverUrl : item.url;
+    const coverLink = resolveAbsoluteCoverUrl(item.coverUrl, item.url);
 
     if (navigator.share && navigator.canShare) {
       try {
-        const response = await fetch(item.coverUrl);
-        const blob = await response.blob();
-        const file = new File([blob], `${item.id}-tapa.jpg`, { type: blob.type || 'image/jpeg' });
+        const response = await fetch(getProxiedJpgUrl(item.coverUrl));
+        if (response.ok) {
+          const blob = await response.blob();
+          const file = new File([blob], `${item.id}-tapa.jpg`, { type: 'image/jpeg' });
 
-        if (navigator.canShare({ files: [file] })) {
-          await navigator.share({
-            files: [file],
-            title: `Portada del día — ${item.name}`,
-            text: shareText,
-          });
-          return;
+          if (navigator.canShare({ files: [file] })) {
+            await navigator.share({
+              files: [file],
+              title: `Portada del día — ${item.name}`,
+              text: shareText,
+            });
+            return;
+          }
         }
       } catch (err) {
         console.warn('Native share failed or aborted', err);
@@ -276,6 +313,11 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
                       <Icon className="w-3 h-3 md:w-3.5 md:h-3.5" />
                       <span className="hidden sm:inline">{cat.label}</span>
                       <span className="sm:hidden">{cat.shortLabel}</span>
+                      {!loading && (
+                        <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-full ${active ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-600'}`}>
+                          {(data[cat.id as keyof typeof data] || []).length}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -293,9 +335,9 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
           </div>
 
           {/* Main Content Area */}
-          <div className="flex-1 overflow-hidden relative flex flex-col items-center justify-center p-3 md:p-6">
+          <div className="flex-1 overflow-hidden relative flex flex-col">
             {loading ? (
-              <div className="flex flex-col items-center justify-center gap-4 text-center">
+              <div className="flex-1 flex flex-col items-center justify-center gap-4 text-center p-6">
                 <Loader2 className="w-10 h-10 text-[#0f4c81] animate-spin" />
                 <div>
                   <h3 className="text-sm font-black uppercase tracking-widest text-slate-700">Escaneando Kioskos y Portales...</h3>
@@ -303,57 +345,32 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
                 </div>
               </div>
             ) : currentList.length === 0 ? (
-              <div className="text-slate-500 text-center py-10">
+              <div className="flex-1 flex items-center justify-center text-slate-500 text-center py-10">
                 <p className="text-sm">No se encontraron tapas disponibles.</p>
               </div>
-            ) : (
-              /* Covers Carousel */
-              <div className="w-full h-full max-w-[1400px] flex items-center justify-center relative">
-                
-                {/* Arrow buttons for carousel layout (when not looking in details) */}
-                {selectedItemIndex === null && (
-                  <div className="hidden md:flex w-full items-center justify-between absolute z-20 pointer-events-none px-4">
-                    <button
-                      onClick={() => {
-                        const el = document.getElementById('tapas-carousel');
-                        if (el) el.scrollBy({ left: -320, behavior: 'smooth' });
-                      }}
-                      className="p-3 md:p-4 bg-white hover:bg-[#0f4c81] text-slate-800 hover:text-white rounded-full border border-slate-200 shadow-lg transition-all pointer-events-auto"
-                    >
-                      <ChevronLeft className="w-5 h-5 md:w-6 md:h-6" />
-                    </button>
-                    <button
-                      onClick={() => {
-                        const el = document.getElementById('tapas-carousel');
-                        if (el) el.scrollBy({ left: 320, behavior: 'smooth' });
-                      }}
-                      className="p-3 md:p-4 bg-white hover:bg-[#0f4c81] text-slate-800 hover:text-white rounded-full border border-slate-200 shadow-lg transition-all pointer-events-auto"
-                    >
-                      <ChevronRight className="w-5 h-5 md:w-6 md:h-6" />
-                    </button>
-                  </div>
-                )}
-
-                {selectedItemIndex === null ? (
-                  /* Cards Carousel Container */
-                  <div
-                    id="tapas-carousel"
-                    className="w-full flex gap-4 md:gap-6 overflow-x-auto py-6 md:py-10 px-4 md:px-8 scroll-smooth snap-x snap-mandatory scrollbar-hide"
-                    style={{ scrollbarWidth: 'none' }}
-                  >
+            ) : selectedItemIndex === null ? (
+              /* Scroll vertical completo de principio a fin según sección elegida */
+              <div
+                ref={scrollContainerRef}
+                onScroll={(e) => setShowBackToTop(e.currentTarget.scrollTop > 220)}
+                className="flex-1 overflow-y-auto scroll-smooth px-4 py-5 md:px-8 md:py-7"
+              >
+                <div className="w-full max-w-[1440px] mx-auto">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 md:gap-6">
                     {currentList.map((item, idx) => (
                       <motion.div
                         key={item.id}
-                        initial={{ opacity: 0, y: 30 }}
+                        initial={{ opacity: 0, y: 20 }}
                         animate={{ opacity: 1, y: 0 }}
-                        transition={{ delay: idx * 0.05 }}
+                        transition={{ delay: Math.min(idx * 0.03, 0.35) }}
                         onClick={() => setSelectedItemIndex(idx)}
-                        className="flex-shrink-0 w-52 sm:w-60 md:w-72 bg-white border border-slate-200 rounded-2xl overflow-hidden cursor-pointer hover:border-[#0f4c81]/50 hover:shadow-xl snap-center transition-all group flex flex-col press-effect shadow-sm"
+                        className="bg-white border border-slate-200 rounded-2xl overflow-hidden cursor-pointer hover:border-[#0f4c81]/50 hover:shadow-xl transition-all group flex flex-col press-effect shadow-sm"
                       >
                         <div className="aspect-[3/4] overflow-hidden bg-slate-100 relative">
                           <img
                             src={item.coverUrl}
                             alt={item.name}
+                            referrerPolicy="no-referrer"
                             className="w-full h-full object-cover group-hover:scale-105 transition-all duration-500"
                             loading="lazy"
                           />
@@ -394,7 +411,7 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
                                 handleQuickShare(item, 'telegram');
                               }}
                               className="share-btn p-2 bg-sky-500/15 hover:bg-sky-600 text-sky-600 hover:text-white border border-sky-500/25 rounded-xl transition-all flex items-center justify-center"
-                              title={isValidUrl(item.coverUrl) ? "Compartir en Telegram (Instant View)" : "Compartir en Telegram"}
+                              title="Compartir en Telegram"
                               aria-label="Compartir en Telegram"
                             >
                               <Send className="w-4 h-4" />
@@ -404,9 +421,44 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
                       </motion.div>
                     ))}
                   </div>
-                ) : (
-                  /* Immersive Lightbox detail view with zoom controls */
-                  <div className="w-full h-full flex flex-col lg:flex-row gap-4 md:gap-6 relative overflow-y-auto lg:overflow-hidden">
+
+                  {/* Pie de sección con botón fijo para volver al inicio */}
+                  <div className="flex flex-col items-center justify-center gap-3 pt-8 pb-6 mt-6 border-t border-slate-200/80">
+                    <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                      Mostrando las {currentList.length} portadas de esta sección
+                    </span>
+                    <button
+                      onClick={handleScrollToTop}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#0f4c81] hover:bg-[#0c3b66] text-white rounded-full text-xs font-bold uppercase tracking-wider shadow-md hover:shadow-lg transition-all active:scale-95"
+                    >
+                      <ArrowUp className="w-4 h-4" />
+                      <span>Volver al inicio</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Botón flotante "Volver al inicio" al desplazarse */}
+                <AnimatePresence>
+                  {showBackToTop && (
+                    <motion.button
+                      initial={{ opacity: 0, y: 16, scale: 0.9 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 16, scale: 0.9 }}
+                      onClick={handleScrollToTop}
+                      className="fixed bottom-5 right-5 md:bottom-8 md:right-8 z-30 inline-flex items-center gap-2 px-4 py-3 bg-[#0f4c81] hover:bg-[#0c3b66] text-white rounded-full shadow-xl border border-white/20 text-xs font-black uppercase tracking-wider transition-all active:scale-95"
+                      title="Volver al inicio"
+                      aria-label="Volver al inicio"
+                    >
+                      <ArrowUp className="w-4 h-4" />
+                      <span className="hidden sm:inline">Inicio</span>
+                    </motion.button>
+                  )}
+                </AnimatePresence>
+              </div>
+            ) : (
+              /* Immersive Lightbox detail view with zoom controls */
+              <div className="flex-1 overflow-hidden p-3 md:p-6 flex items-center justify-center">
+                <div className="w-full h-full max-w-[1400px] flex flex-col lg:flex-row gap-4 md:gap-6 relative overflow-y-auto lg:overflow-hidden">
                     
                     {/* Left Panel: Big Image Viewer with Pan & Zoom */}
                     <div className="flex-1 bg-white border border-slate-200 rounded-2xl md:rounded-3xl overflow-hidden relative flex items-center justify-center min-h-[280px] md:min-h-[400px] shadow-sm">
@@ -477,6 +529,7 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
                           ref={imageRef}
                           src={selectedItem?.coverUrl}
                           alt={selectedItem?.name}
+                          referrerPolicy="no-referrer"
                           className="max-w-full max-h-[55vh] md:max-h-[80vh] object-contain shadow-xl select-none"
                           style={{
                             transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
@@ -575,10 +628,8 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
                     </div>
 
                   </div>
-                )}
-
-              </div>
-            )}
+                </div>
+              )}
           </div>
         </motion.div>
       )}
