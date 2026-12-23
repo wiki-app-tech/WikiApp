@@ -36,7 +36,7 @@ import {
   Cable
 } from 'lucide-react';
 
-// Dynamic imports with ssr: false for maps
+import type { LiveAircraft } from '@/app/api/flights-live/route';
 const OsirisMap = dynamic(
   () => import('./OsirisMap'),
   { ssr: false, loading: () => <div className="w-full h-[550px] bg-[#02050e] flex items-center justify-center text-cyan-400 font-mono text-xs">Cargando Plataforma de Inteligencia Global OSIRIS...</div> }
@@ -91,13 +91,35 @@ export default function LogisticsDashboard({ onBackToHome }: LogisticsDashboardP
   const [tourismData, setTourismData] = useState<any>(null);
   const [cruiseData, setCruiseData] = useState<any>(null);
   const [flightDb, setFlightDb] = useState<any>(null);
+  const [liveAircraft, setLiveAircraft] = useState<LiveAircraft[]>([]);
+  const [liveFlightsUpdatedAt, setLiveFlightsUpdatedAt] = useState<string | null>(null);
+  const [liveFlightsSources, setLiveFlightsSources] = useState<string[]>(['OpenSky Network', 'adsb.lol']);
+
+  // Carga en tiempo real de posiciones ADS-B sobre Argentina y Tierra del Fuego
+  const loadLiveFlights = async () => {
+    try {
+      const res = await fetch('/api/flights-live', { cache: 'no-store' });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (Array.isArray(json.aircraft)) {
+        setLiveAircraft(json.aircraft);
+        setLiveFlightsUpdatedAt(json.updatedAt || new Date().toISOString());
+        if (Array.isArray(json.sources)) setLiveFlightsSources(json.sources);
+      }
+    } catch (err) {
+      console.warn('Error loading live ADS-B flights:', err);
+    }
+  };
 
   // Carga inicial de datos
   const loadAllData = async (showLoading = false) => {
     if (showLoading) setIsRefreshing(true);
     try {
-      const res = await fetch('/api/tourism-stats', { cache: 'no-store' });
-      const json = await res.json();
+      const [statsRes] = await Promise.all([
+        fetch('/api/tourism-stats', { cache: 'no-store' }),
+        loadLiveFlights(),
+      ]);
+      const json = await statsRes.json();
       if (json.success) {
         if (json.hotelStats) setTourismData(json.hotelStats);
         if (json.cruiseStats) setCruiseData(json.cruiseStats);
@@ -658,8 +680,13 @@ export default function LogisticsDashboard({ onBackToHome }: LogisticsDashboardP
                         className="flex-1 flex flex-col gap-3"
                       >
                         <div className="flex items-center justify-between">
-                          <span className="text-[10px] font-black text-slate-400 dark:text-gray-500 uppercase tracking-widest">
+                          <span className="text-[10px] font-black text-slate-400 dark:text-gray-500 uppercase tracking-widest flex items-center gap-1.5">
                             Tránsito Aéreo ({flights.length})
+                            {liveAircraft.length > 0 && (
+                              <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 text-[8px] font-black">
+                                {liveAircraft.length} ADS-B VIVO
+                              </span>
+                            )}
                           </span>
                           <div className="flex items-center gap-1.5">
                             <button
@@ -680,28 +707,52 @@ export default function LogisticsDashboard({ onBackToHome }: LogisticsDashboardP
                         </div>
 
                         <div className="flex flex-col gap-2.5 overflow-y-auto scrollbar-hide max-h-[420px] pr-1">
-                          {flights.map((flight: any) => (
-                            <div key={flight.id} className="bg-slate-50 dark:bg-[#161616]/40 border border-slate-200 dark:border-[#222] rounded-2xl p-3.5 flex flex-col gap-2">
-                              <div className="flex items-center justify-between">
-                                <span className={`text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full ${
-                                  flight.status === 'En Vuelo'
-                                    ? 'bg-blue-500/20 text-blue-600 dark:text-blue-400 border border-blue-500/20 animate-pulse'
-                                    : 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
-                                }`}>
-                                  {flight.status}
-                                </span>
-                                <span className="text-[9px] font-bold text-slate-500">{flight.time}</span>
+                          {flights.map((flight: any) => {
+                            const norm = String(flight.flight || '').toUpperCase().replace(/\s+/g, '').replace(/^FB/, 'FO');
+                            const liveMatch = liveAircraft.find((ac) => {
+                              const acNorm = (ac.flightNumber || ac.callsign || '').toUpperCase().replace(/\s+/g, '').replace(/^ARG/, 'AR').replace(/^FBZ/, 'FO').replace(/^JES/, 'WJ').replace(/^LDE/, 'LD');
+                              return acNorm === norm;
+                            });
+                            return (
+                              <div
+                                key={flight.id}
+                                onClick={() => setActiveMainTab('airports')}
+                                className={`border rounded-2xl p-3.5 flex flex-col gap-2 cursor-pointer transition-all ${
+                                  liveMatch
+                                    ? 'bg-orange-50/70 border-orange-300'
+                                    : 'bg-slate-50 dark:bg-[#161616]/40 border-slate-200 dark:border-[#222]'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between">
+                                  <span className={`text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full ${
+                                    liveMatch
+                                      ? 'bg-orange-500 text-white animate-pulse'
+                                      : flight.status === 'En Vuelo'
+                                      ? 'bg-blue-500/20 text-blue-600 dark:text-blue-400 border border-blue-500/20'
+                                      : 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
+                                  }`}>
+                                    {liveMatch ? (liveMatch.onGround ? 'En Pista (Vivo)' : 'En Vuelo · EN VIVO') : flight.status}
+                                  </span>
+                                  <span className="text-[9px] font-bold text-slate-500">{flight.time}</span>
+                                </div>
+                                <div className="flex items-center justify-between">
+                                  <span className="text-xs font-black text-slate-900 dark:text-white uppercase italic">{flight.flight}</span>
+                                  <span className="text-[10px] font-bold text-slate-700 dark:text-gray-300">{flight.route}</span>
+                                </div>
+                                {liveMatch ? (
+                                  <div className="flex items-center justify-between text-[9px] border-t border-orange-200 pt-1.5 text-orange-700 font-mono font-bold">
+                                    <span>{liveMatch.altitudeFt.toLocaleString('es-AR')} ft · {liveMatch.speedKmh} km/h</span>
+                                    <span>USH {liveMatch.distanceToUshKm} km</span>
+                                  </div>
+                                ) : (
+                                  <div className="flex items-center justify-between text-[10px] border-t border-slate-100 dark:border-white/5 pt-1.5 text-slate-500 font-mono">
+                                    <span>{flight.type}</span>
+                                    <span className="font-bold text-orange-500">{flight.paxCapacity} pax</span>
+                                  </div>
+                                )}
                               </div>
-                              <div className="flex items-center justify-between">
-                                <span className="text-xs font-black text-slate-900 dark:text-white uppercase italic">{flight.flight}</span>
-                                <span className="text-[10px] font-bold text-slate-700 dark:text-gray-300">{flight.route}</span>
-                              </div>
-                              <div className="flex items-center justify-between text-[10px] border-t border-slate-100 dark:border-white/5 pt-1.5 text-slate-500 font-mono">
-                                <span>{flight.type}</span>
-                                <span className="font-bold text-orange-500">{flight.paxCapacity} pax</span>
-                              </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       </motion.div>
                     )}
@@ -916,10 +967,17 @@ export default function LogisticsDashboard({ onBackToHome }: LogisticsDashboardP
         </div>
       )}
 
-      {/* VISTA 2: MAPA DE AEROPUERTOS DE ARGENTINA (CON COTEJO DE RADAR) */}
+      {/* VISTA 2: MAPA DE AEROPUERTOS DE ARGENTINA (CON COTEJO DE RADAR EN TIEMPO REAL) */}
       {activeMainTab === 'airports' && (
         <div className="flex flex-col gap-6">
-          <ArgentinaAirportsMap airports={airports} flights={flights} />
+          <ArgentinaAirportsMap
+            airports={airports}
+            flights={flights}
+            externalAircraft={liveAircraft}
+            externalUpdatedAt={liveFlightsUpdatedAt}
+            externalSources={liveFlightsSources}
+            onManualRefresh={loadLiveFlights}
+          />
 
           {/* Tracker complementario para cotejo directo: AirNav RadarBox */}
           <div className="bg-white dark:bg-[#0e0e0e] border border-slate-200 dark:border-[#1f1f1f] rounded-3xl overflow-hidden shadow-2xl flex flex-col">
