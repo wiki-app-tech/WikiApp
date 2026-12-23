@@ -37,6 +37,7 @@ import {
 } from 'lucide-react';
 
 import type { LiveAircraft } from '@/app/api/flights-live/route';
+import type { LiveVessel } from '@/app/api/maritime-live/route';
 const OsirisMap = dynamic(
   () => import('./OsirisMap'),
   { ssr: false, loading: () => <div className="w-full h-[550px] bg-[#02050e] flex items-center justify-center text-cyan-400 font-mono text-xs">Cargando Plataforma de Inteligencia Global OSIRIS...</div> }
@@ -77,23 +78,31 @@ export default function LogisticsDashboard({ onBackToHome }: LogisticsDashboardP
   const [airRadarMode, setAirRadarMode] = useState<'osiris' | 'airnav'>('osiris');
   const [airportTrackerMode, setAirportTrackerMode] = useState<'airnav'>('airnav');
   const [isAutoCycle, setIsAutoCycle] = useState<boolean>(false);
-  const [secondsToUpdate, setSecondsToUpdate] = useState<number>(30);
+  const [isLiveTrackingActive, setIsLiveTrackingActive] = useState<boolean>(true);
+  const [secondsToUpdate, setSecondsToUpdate] = useState<number>(15);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
 
   // Estados específicos para el cotejo AIS y reevaluación de visitantes
-  const [selectedVesselId, setSelectedVesselId] = useState<string | null>('stella-australis');
-  const [shipFilter, setShipFilter] = useState<'all' | 'crucero' | 'catamaran' | 'servicio'>('all');
+  const [selectedVesselId, setSelectedVesselId] = useState<string | null>(null);
+  const [shipFilter, setShipFilter] = useState<'all' | 'in_port' | 'upcoming' | 'catamaran'>('all');
   const [kpiMode, setKpiMode] = useState<'visitors' | 'consolidated'>('visitors');
   const [maritimeViewMode, setMaritimeViewMode] = useState<'cotejo' | 'radar'>('cotejo');
   const [maritimeZoom, setMaritimeZoom] = useState<'ushuaia' | 'beagle' | 'regional'>('ushuaia');
 
-  // Datos consolidados
+  // Datos consolidados + feeds en tiempo real (AIS Marítimo DPP/VesselFinder + ADS-B Aéreo)
   const [tourismData, setTourismData] = useState<any>(null);
   const [cruiseData, setCruiseData] = useState<any>(null);
   const [flightDb, setFlightDb] = useState<any>(null);
   const [liveAircraft, setLiveAircraft] = useState<LiveAircraft[]>([]);
   const [liveFlightsUpdatedAt, setLiveFlightsUpdatedAt] = useState<string | null>(null);
   const [liveFlightsSources, setLiveFlightsSources] = useState<string[]>(['OpenSky Network', 'adsb.lol']);
+  const [liveVessels, setLiveVessels] = useState<LiveVessel[]>([]);
+  const [liveMaritimeMeta, setLiveMaritimeMeta] = useState<{
+    updatedAt: string | null;
+    inPortCount: number;
+    aisVerifiedCount: number;
+    monthTotalCalls: number;
+  }>({ updatedAt: null, inPortCount: 0, aisVerifiedCount: 0, monthTotalCalls: 0 });
 
   // Carga en tiempo real de posiciones ADS-B sobre Argentina y Tierra del Fuego
   const loadLiveFlights = async () => {
@@ -111,13 +120,44 @@ export default function LogisticsDashboard({ onBackToHome }: LogisticsDashboardP
     }
   };
 
-  // Carga inicial de datos
+  // Carga en tiempo real de tráfico marítimo (INFUETUR/DPP Puerto Ushuaia + VesselFinder AIS)
+  const loadLiveMaritime = async () => {
+    try {
+      const res = await fetch('/api/maritime-live', { cache: 'no-store' });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (Array.isArray(json.vessels) && json.vessels.length > 0) {
+        setLiveVessels(json.vessels);
+        setLiveMaritimeMeta({
+          updatedAt: json.updatedAt || new Date().toISOString(),
+          inPortCount: Number(json.inPortCount) || 0,
+          aisVerifiedCount: Number(json.aisVerifiedCount) || 0,
+          monthTotalCalls: Number(json.monthTotalCalls) || 0,
+        });
+      }
+    } catch (err) {
+      console.warn('Error loading live maritime AIS:', err);
+    }
+  };
+
+  // Refresco rápido solo de telemetría en vivo (AIS + ADS-B cada 15s)
+  const loadLiveTelemetry = async (showLoading = false) => {
+    if (showLoading) setIsRefreshing(true);
+    try {
+      await Promise.all([loadLiveFlights(), loadLiveMaritime()]);
+    } finally {
+      if (showLoading) setIsRefreshing(false);
+    }
+  };
+
+  // Carga inicial completa de datos
   const loadAllData = async (showLoading = false) => {
     if (showLoading) setIsRefreshing(true);
     try {
       const [statsRes] = await Promise.all([
         fetch('/api/tourism-stats', { cache: 'no-store' }),
         loadLiveFlights(),
+        loadLiveMaritime(),
       ]);
       const json = await statsRes.json();
       if (json.success) {
@@ -129,6 +169,7 @@ export default function LogisticsDashboard({ onBackToHome }: LogisticsDashboardP
       console.warn('Error loading logistics data:', err);
     } finally {
       if (showLoading) setIsRefreshing(false);
+      setSecondsToUpdate(15);
     }
   };
 
@@ -136,19 +177,20 @@ export default function LogisticsDashboard({ onBackToHome }: LogisticsDashboardP
     loadAllData(false);
   }, []);
 
-  // Timer de refresco satelital
+  // Timer continuo de refresco satelital en tiempo real (AIS + ADS-B cada 15 segundos)
   useEffect(() => {
+    if (!isLiveTrackingActive) return;
     const timer = setInterval(() => {
       setSecondsToUpdate(prev => {
         if (prev <= 1) {
-          loadAllData(false);
-          return 30;
+          loadLiveTelemetry(false);
+          return 15;
         }
         return prev - 1;
       });
     }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [isLiveTrackingActive]);
 
   // Auto ciclo opcional de carrusel barcos / vuelos
   useEffect(() => {
@@ -159,24 +201,36 @@ export default function LogisticsDashboard({ onBackToHome }: LogisticsDashboardP
     return () => clearInterval(interval);
   }, [isAutoCycle]);
 
-  // Embarcaciones y Vuelos
-  const ships = useMemo(() => cruiseData?.temporada?.buquesDestacados || [], [cruiseData]);
+  // Embarcaciones (prioriza el feed en tiempo real INFUETUR/DPP + VesselFinder AIS) y Vuelos
+  const ships = useMemo(() => {
+    if (liveVessels.length > 0) return liveVessels;
+    return cruiseData?.temporada?.buquesDestacados || [];
+  }, [liveVessels, cruiseData]);
   const flights = useMemo(() => flightDb?.flights || [], [flightDb]);
   const airports = useMemo(() => flightDb?.airports || [], [flightDb]);
 
-  // CÁLCULOS DE REEVALUACIÓN DE PERSONAS QUE VISITAN USHUAIA
-  const cruisePax = useMemo(() => 
-    ships.filter((s: any) => s.category === 'crucero').reduce((acc: number, s: any) => acc + (s.paxCapacity || 0), 0)
-  , [ships]);
+  // CÁLCULOS DE REEVALUACIÓN EN TIEMPO REAL DE PERSONAS QUE VISITAN USHUAIA HOY
+  const activeInPortCruises = useMemo(
+    () => ships.filter((s: any) => s.category === 'crucero' && (!s.phase || s.phase === 'in_port' || s.phase === 'approaching')),
+    [ships]
+  );
 
-  const catamaranPax = useMemo(() => 
-    ships.filter((s: any) => s.category === 'catamaran').reduce((acc: number, s: any) => acc + (s.paxCapacity || 0), 0)
-  , [ships]);
+  const cruisePax = useMemo(
+    () => activeInPortCruises.reduce((acc: number, s: any) => acc + (s.paxCapacity || 0), 0),
+    [activeInPortCruises]
+  );
+
+  const catamaranPax = useMemo(
+    () => ships.filter((s: any) => s.category === 'catamaran').reduce((acc: number, s: any) => acc + (s.paxCapacity || 0), 0),
+    [ships]
+  );
 
   const totalMaritimePax = cruisePax + catamaranPax;
-  const totalMaritimeCrew = useMemo(() => 
-    ships.reduce((acc: number, s: any) => acc + (s.crewCount || 0), 0)
-  , [ships]);
+  const totalMaritimeCrew = useMemo(
+    () => activeInPortCruises.reduce((acc: number, s: any) => acc + (s.crewCount || 0), 0) +
+      ships.filter((s: any) => s.category === 'catamaran').reduce((acc: number, s: any) => acc + (s.crewCount || 0), 0),
+    [activeInPortCruises, ships]
+  );
   const grandMaritimeTotal = totalMaritimePax + totalMaritimeCrew;
 
   // Pasajeros que arriban a Ushuaia en vuelos comerciales
@@ -200,10 +254,12 @@ export default function LogisticsDashboard({ onBackToHome }: LogisticsDashboardP
     300
   );
 
-  // Filtrado de buques según categoría
+  // Filtrado de buques según fase/categoría en vivo
   const filteredShips = useMemo(() => {
     if (shipFilter === 'all') return ships;
-    return ships.filter((s: any) => s.category === shipFilter);
+    if (shipFilter === 'in_port') return ships.filter((s: any) => s.category === 'crucero' && (!s.phase || s.phase === 'in_port' || s.phase === 'approaching'));
+    if (shipFilter === 'upcoming') return ships.filter((s: any) => s.phase === 'upcoming' || s.phase === 'departed');
+    return ships.filter((s: any) => s.category === 'catamaran');
   }, [ships, shipFilter]);
 
   const selectedVessel = useMemo(() => 
@@ -241,25 +297,41 @@ export default function LogisticsDashboard({ onBackToHome }: LogisticsDashboardP
           </div>
         </div>
 
-        {/* CONTROLES DE HEADER: INDICADOR SATELITAL + REFRESH */}
+        {/* CONTROLES DE HEADER: INDICADOR SATELITAL AIS + ADS-B EN TIEMPO REAL */}
         <div className="flex items-center gap-2.5 w-full md:w-auto justify-end flex-wrap">
-          <div className="flex items-center gap-2.5 bg-emerald-500/10 border border-emerald-500/25 px-3.5 py-2 rounded-xl shadow-sm text-xs font-bold text-emerald-600 dark:text-emerald-400">
+          <div className="flex items-center gap-2 bg-emerald-500/10 border border-emerald-500/25 px-3 py-1.5 rounded-xl shadow-sm text-xs font-bold text-emerald-700">
             <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+              {isLiveTrackingActive && (
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+              )}
+              <span className={`relative inline-flex rounded-full h-2 w-2 ${isLiveTrackingActive ? 'bg-emerald-500' : 'bg-slate-400'}`} />
             </span>
-            <span className="uppercase tracking-wider">AIS Satelital Vivo</span>
-            <span className="text-slate-300 dark:text-white/10 w-px h-3.5" />
-            <span className="text-[10px] font-mono text-slate-500 dark:text-gray-400">
-              Refresco en {secondsToUpdate}s
+            <span className="uppercase tracking-wider text-[10px]">
+              AIS + ADS-B Vivo
             </span>
+            <span className="text-slate-300 w-px h-3.5" />
+            <span className="text-[10px] font-mono text-slate-600 tabular-nums">
+              {(liveMaritimeMeta.updatedAt || liveFlightsUpdatedAt)
+                ? new Date(liveMaritimeMeta.updatedAt || liveFlightsUpdatedAt || '').toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+                : '--:--:--'}
+              {' · '}
+              {isLiveTrackingActive ? `${secondsToUpdate}s` : 'Pausa'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsLiveTrackingActive((p) => !p)}
+              className="p-1 rounded-lg hover:bg-emerald-500/15 text-emerald-700 cursor-pointer"
+              title={isLiveTrackingActive ? 'Pausar rastreo en tiempo real' : 'Reanudar rastreo en tiempo real'}
+            >
+              {isLiveTrackingActive ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+            </button>
           </div>
 
           <button
             onClick={() => loadAllData(true)}
             disabled={isRefreshing}
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-slate-200 dark:border-white/10 hover:border-blue-500/30 text-slate-700 dark:text-gray-200 bg-white dark:bg-white/5 hover:bg-blue-500/5 active:scale-95 transition-all shadow-sm cursor-pointer"
-            title="Sincronizar todas las fuentes de transporte y turismo"
+            title="Sincronizar AIS VesselFinder, DPP Puerto Ushuaia y Radar ADS-B ahora"
           >
             <RefreshCw className={`w-3.5 h-3.5 text-blue-500 ${isRefreshing ? 'animate-spin' : ''}`} />
             <span>{isRefreshing ? 'Sincronizando...' : 'Actualizar'}</span>
@@ -292,7 +364,7 @@ export default function LogisticsDashboard({ onBackToHome }: LogisticsDashboardP
           <Plane className="w-4 h-4 text-orange-500" />
           <span>Mapa Aeropuertos Argentina</span>
           <span className="px-1.5 py-0.2 rounded-full bg-orange-500/10 text-[10px] font-mono">
-            {flights.length} vuelos
+            {liveAircraft.length > 0 ? `${liveAircraft.length} ADS-B` : `${flights.length} vuelos`}
           </span>
         </button>
 
@@ -419,10 +491,10 @@ export default function LogisticsDashboard({ onBackToHome }: LogisticsDashboardP
                     <div className="bg-orange-500/10 rounded-xl p-2.5 flex flex-col items-center gap-0.5">
                       <span className="text-base leading-none">✈️</span>
                       <span className="text-[17px] font-black leading-tight text-orange-600 dark:text-orange-400">
-                        {flights.length}
+                        {liveAircraft.length > 0 ? liveAircraft.length : flights.length}
                       </span>
                       <span className="text-[7.5px] font-bold uppercase tracking-widest text-slate-500 dark:text-gray-500 text-center leading-tight">
-                        Vuelos Activos
+                        {liveAircraft.length > 0 ? 'Vuelos ADS-B' : 'Vuelos Activos'}
                       </span>
                     </div>
 
@@ -574,13 +646,13 @@ export default function LogisticsDashboard({ onBackToHome }: LogisticsDashboardP
                         exit={{ opacity: 0, x: -20 }}
                         className="flex-1 flex flex-col gap-3"
                       >
-                        {/* Filtros de Categorías de Embarcaciones */}
+                        {/* Filtros de Categorías / Fases de Embarcaciones en Vivo */}
                         <div className="flex items-center gap-1 overflow-x-auto pb-1 scrollbar-hide text-[8px] font-black uppercase">
                           {[
                             { id: 'all', label: `Todos (${ships.length})` },
-                            { id: 'crucero', label: `Cruceros (${ships.filter((s: any) => s.category === 'crucero').length})` },
+                            { id: 'in_port', label: `En Puerto Hoy (${activeInPortCruises.length})` },
+                            { id: 'upcoming', label: `Próximos (${ships.filter((s: any) => s.phase === 'upcoming' || s.phase === 'departed').length})` },
                             { id: 'catamaran', label: `Catamarán (${ships.filter((s: any) => s.category === 'catamaran').length})` },
-                            { id: 'servicio', label: `Servicio (${ships.filter((s: any) => s.category === 'servicio').length})` },
                           ].map(f => (
                             <button
                               key={f.id}
@@ -596,7 +668,7 @@ export default function LogisticsDashboard({ onBackToHome }: LogisticsDashboardP
                           ))}
                         </div>
 
-                        {/* LISTADO SCROLLABLE DE EMBARCACIONES COTEJADAS */}
+                        {/* LISTADO SCROLLABLE DE EMBARCACIONES COTEJADAS EN TIEMPO REAL */}
                         <div className="flex flex-col gap-2.5 overflow-y-auto scrollbar-hide max-h-[420px] pr-1">
                           {filteredShips.map((ship: any) => {
                             const isSelected = selectedVesselId === ship.id;
@@ -607,22 +679,24 @@ export default function LogisticsDashboard({ onBackToHome }: LogisticsDashboardP
                                 className={`rounded-2xl p-3.5 flex flex-col gap-2 transition-all cursor-pointer border ${
                                   isSelected
                                     ? 'bg-blue-500/10 dark:bg-blue-950/30 border-blue-500 shadow-md ring-1 ring-blue-500/30'
+                                    : ship.aisLive
+                                    ? 'bg-emerald-50/40 border-emerald-200 hover:border-emerald-400'
                                     : 'bg-slate-50 dark:bg-[#161616]/40 border-slate-200 dark:border-[#222] hover:border-slate-300 dark:hover:border-white/10'
                                 }`}
                               >
-                                <div className="flex items-center justify-between gap-1">
+                                <div className="flex items-center justify-between gap-1 flex-wrap">
                                   <span className={`text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full ${
-                                    ship.status.includes('Puerto') || ship.status.includes('Muelle')
-                                      ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
-                                      : ship.status.includes('Rada') || ship.status.includes('Fondeo')
-                                      ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/20'
-                                      : 'bg-blue-500/20 text-blue-600 dark:text-blue-400 border border-blue-500/20'
+                                    ship.phase === 'in_port' || ship.status.includes('Muelle')
+                                      ? 'bg-emerald-500/20 text-emerald-700 border border-emerald-500/30'
+                                      : ship.phase === 'approaching'
+                                      ? 'bg-amber-500/20 text-amber-700 border border-amber-500/30'
+                                      : 'bg-blue-500/15 text-blue-700 border border-blue-500/20'
                                   }`}>
                                     {ship.status}
                                   </span>
 
-                                  <span className="text-[9px] font-mono text-slate-400">
-                                    MMSI: {ship.mmsi}
+                                  <span className="text-[9px] font-mono text-slate-500">
+                                    {ship.aisLive ? `🟢 AIS ${ship.aisReported}` : `MMSI: ${ship.mmsi}`}
                                   </span>
                                 </div>
 
@@ -831,6 +905,9 @@ export default function LogisticsDashboard({ onBackToHome }: LogisticsDashboardP
                     onToggleViewMode={setMaritimeViewMode}
                     zoomLevel={maritimeZoom}
                     onToggleZoom={setMaritimeZoom}
+                    updatedAt={liveMaritimeMeta.updatedAt}
+                    aisVerifiedCount={liveMaritimeMeta.aisVerifiedCount}
+                    onRefreshLive={() => loadLiveMaritime()}
                   />
                 </div>
 

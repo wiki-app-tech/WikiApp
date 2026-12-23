@@ -1,10 +1,10 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { MapContainer, TileLayer, Marker, Popup, ZoomControl, Circle, Tooltip, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Popup, ZoomControl, LayersControl, Tooltip, useMap } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
-import { Anchor, Compass, ExternalLink, Ship, Users, Eye, Layers, Plane, MapPin, RotateCw, Maximize2, X } from 'lucide-react';
+import { Anchor, Compass, ExternalLink, Ship, RotateCw, X, Radio } from 'lucide-react';
 
 // Fix default icon para Next.js
 delete (L.Icon.Default.prototype as any)._getIconUrl;
@@ -14,44 +14,81 @@ L.Icon.Default.mergeOptions({
   shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
 });
 
-// Componente para centrar el mapa dinámicamente cuando se selecciona una embarcación
-function MapPanController({ selectedVessel }: { selectedVessel: any }) {
+// Componente para centrar el mapa dinámicamente cuando se selecciona una embarcación o un foco rápido
+function MapPanController({
+  selectedVessel,
+  flyTarget,
+}: {
+  selectedVessel: any;
+  flyTarget: { center: [number, number]; zoom: number; nonce: number } | null;
+}) {
   const map = useMap();
   useEffect(() => {
     if (selectedVessel && selectedVessel.lat && selectedVessel.lng) {
       map.flyTo([selectedVessel.lat, selectedVessel.lng], 13, {
-        duration: 1.2,
+        duration: 0.9,
       });
     }
   }, [selectedVessel, map]);
+  useEffect(() => {
+    if (flyTarget) {
+      map.flyTo(flyTarget.center, flyTarget.zoom, { duration: 0.75 });
+    }
+  }, [flyTarget, map]);
   return null;
 }
 
-// Ícono personalizado para buques en el cotejador AIS
-const createVesselIcon = (category: string, isSelected: boolean) => {
-  let bg = 'bg-blue-600';
+// Ícono personalizado para buques en el cotejador AIS (con flecha de rumbo si navega y pulso verde si tiene AIS vivo)
+const createVesselIcon = (
+  category: string,
+  isSelected: boolean,
+  aisLive?: boolean,
+  courseDeg = 0,
+  speedKnots = 0,
+  label = ''
+) => {
+  let bg = '#2563eb';
   let emoji = '🚢';
-  let ring = isSelected ? 'ring-4 ring-yellow-400 scale-125' : '';
-
   if (category === 'catamaran') {
-    bg = 'bg-cyan-600';
+    bg = '#0891b2';
     emoji = '🛥️';
   } else if (category === 'servicio') {
-    bg = 'bg-slate-700';
+    bg = '#334155';
     emoji = '⚓';
   }
+
+  const ring = isSelected
+    ? 'box-shadow:0 0 0 4px rgba(250,204,21,0.85), 0 4px 12px rgba(0,0,0,0.45); transform:scale(1.15);'
+    : aisLive
+    ? 'box-shadow:0 0 0 3px rgba(16,185,129,0.55), 0 3px 10px rgba(0,0,0,0.4);'
+    : 'box-shadow:0 2px 8px rgba(0,0,0,0.35);';
+
+  const underway = speedKnots > 0.5;
+  const liveDot = aisLive
+    ? `<span style="position:absolute; top:-2px; right:-2px; width:9px; height:9px; border-radius:50%; background:#10b981; border:1.5px solid white;"></span>`
+    : '';
+
+  const courseArrow = underway
+    ? `<svg viewBox="0 0 24 24" width="16" height="16" style="transform:rotate(${courseDeg}deg);"><path d="M12 2 L19 20 L12 16 L5 20 Z" fill="#ffffff"/></svg>`
+    : `<span>${emoji}</span>`;
+
+  const tag = isSelected || aisLive
+    ? `<span style="margin-top:2px; padding:1px 5px; border-radius:4px; background:rgba(15,23,42,0.9); color:${isSelected ? '#fde047' : '#e2e8f0'}; font-size:9px; font-weight:800; white-space:nowrap; border:1px solid rgba(255,255,255,0.2);">${label.slice(0, 18)}</span>`
+    : '';
 
   return L.divIcon({
     className: '',
     html: `
       <div style="display:flex; flex-direction:column; align-items:center; transform: translate(-50%, -50%); cursor:pointer;">
-        <div class="w-8 h-8 rounded-full ${bg} ${ring} text-white flex items-center justify-center text-sm shadow-xl border-2 border-white transition-all duration-300">
-          <span>${emoji}</span>
+        <div style="position:relative; width:32px; height:32px; border-radius:50%; background:${bg}; border:2px solid white; color:white; display:flex; align-items:center; justify-content:center; font-size:14px; transition:all 0.25s; ${ring}">
+          ${courseArrow}
+          ${liveDot}
         </div>
+        ${tag}
       </div>
     `,
-    iconSize: [32, 32],
-    iconAnchor: [16, 16],
+    iconSize: [34, 34],
+    iconAnchor: [17, 17],
     popupAnchor: [0, -18],
   });
 };
@@ -139,6 +176,9 @@ export interface MaritimeMapProps {
   zoomLevel?: 'ushuaia' | 'beagle' | 'regional';
   onToggleZoom?: (zoom: 'ushuaia' | 'beagle' | 'regional') => void;
   showToolbar?: boolean;
+  updatedAt?: string | null;
+  aisVerifiedCount?: number;
+  onRefreshLive?: () => void;
 }
 
 /* ─── COMPONENTE MARÍTIMO CON COTEJO AIS (VESSELFINDER & OPENCPN) ─── */
@@ -151,6 +191,9 @@ export const MaritimeMap = ({
   zoomLevel = 'ushuaia',
   onToggleZoom,
   showToolbar = true,
+  updatedAt = null,
+  aisVerifiedCount = 0,
+  onRefreshLive,
 }: MaritimeMapProps) => {
   const [isMounted, setIsMounted] = useState(false);
   const [internalMode, setInternalMode] = useState<'radar' | 'cotejo'>('radar');
@@ -159,6 +202,7 @@ export const MaritimeMap = ({
   const [showTrack, setShowTrack] = useState<boolean>(false);
   const [iframeKey, setIframeKey] = useState<number>(1);
   const [showOpenCPNModal, setShowOpenCPNModal] = useState<boolean>(false);
+  const [flyTarget, setFlyTarget] = useState<{ center: [number, number]; zoom: number; nonce: number } | null>(null);
 
   useEffect(() => {
     setIsMounted(true);
@@ -321,6 +365,45 @@ export const MaritimeMap = ({
       {/* VISTA 2: COTEJADOR AIS GEORREFERENCIADO (LEAFLET INTERACTIVO CON CARTOGRAFÍA OPENSEAMAP) */}
       {currentMode === 'cotejo' && isMounted && (
         <div className="w-full h-full relative">
+          {/* Botones de enfoque rápido en modo Cotejo + estado AIS vivo */}
+          <div className="absolute bottom-3 left-3 z-[400] flex flex-col gap-1.5 pointer-events-auto">
+            <div className="flex items-center gap-1 bg-slate-900/90 backdrop-blur-md p-1 rounded-xl border border-white/15 shadow-lg">
+              <button
+                type="button"
+                onClick={() => setFlyTarget({ center: [-54.812, -68.298], zoom: 13, nonce: Date.now() })}
+                className="px-2 py-0.5 rounded-lg text-[9px] font-black uppercase text-white hover:bg-white/15 cursor-pointer"
+              >
+                ⚓ Muelles Ushuaia
+              </button>
+              <button
+                type="button"
+                onClick={() => setFlyTarget({ center: [-54.845, -68.21], zoom: 11, nonce: Date.now() })}
+                className="px-2 py-0.5 rounded-lg text-[9px] font-black uppercase text-cyan-300 hover:bg-white/15 cursor-pointer"
+              >
+                🌊 Canal Beagle
+              </button>
+              {onRefreshLive && (
+                <button
+                  type="button"
+                  onClick={onRefreshLive}
+                  className="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-emerald-400 cursor-pointer"
+                  title="Actualizar cotejo AIS + DPP ahora"
+                >
+                  <RotateCw className="w-2.5 h-2.5" />
+                </button>
+              )}
+            </div>
+            <div className="inline-flex items-center gap-1.5 bg-slate-900/90 backdrop-blur-md px-2.5 py-1 rounded-xl border border-emerald-500/30 text-[9px] font-mono text-emerald-300 shadow-lg">
+              <Radio className="w-3 h-3 text-emerald-400 animate-pulse" />
+              <span>
+                AIS + DPP Vivo ({aisVerifiedCount} AIS · {vessels.length} naves)
+                {updatedAt
+                  ? ` · ${new Date(updatedAt).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}`
+                  : ''}
+              </span>
+            </div>
+          </div>
+
           <MapContainer
             center={[-54.815, -68.28]}
             zoom={12}
@@ -329,12 +412,29 @@ export const MaritimeMap = ({
             style={{ width: '100%', height: '100%', background: '#0a0d14' }}
           >
             <ZoomControl position="bottomright" />
-            {/* Capa Base Terrestre / Costera */}
-            <TileLayer
-              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-              url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-              maxZoom={19}
-            />
+            <LayersControl position="topright">
+              <LayersControl.BaseLayer checked name="OpenStreetMap Náutico">
+                <TileLayer
+                  attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+                  url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+                  maxZoom={19}
+                />
+              </LayersControl.BaseLayer>
+              <LayersControl.BaseLayer name="Satélite">
+                <TileLayer
+                  attribution="Tiles &copy; Esri"
+                  url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+                  maxZoom={18}
+                />
+              </LayersControl.BaseLayer>
+              <LayersControl.BaseLayer name="Radar Oscuro">
+                <TileLayer
+                  attribution="Tiles &copy; Esri"
+                  url="https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"
+                  maxZoom={18}
+                />
+              </LayersControl.BaseLayer>
+            </LayersControl>
 
             {/* Capa Náutica Oficial OpenSeaMap: Balizas, Faros y Boyas del Canal Beagle */}
             <TileLayer
@@ -344,7 +444,7 @@ export const MaritimeMap = ({
               opacity={0.85}
             />
 
-            <MapPanController selectedVessel={selectedVessel} />
+            <MapPanController selectedVessel={selectedVessel} flyTarget={flyTarget} />
 
             {/* PUNTOS NÁUTICOS CLAVE */}
             {NAUTICAL_LANDMARKS.map((lm) => (
@@ -363,16 +463,29 @@ export const MaritimeMap = ({
               </Marker>
             ))}
 
-            {/* EMBARCACIONES COTEJADAS CON POSICIÓN AIS */}
+            {/* EMBARCACIONES COTEJADAS CON POSICIÓN AIS + DPP */}
             {vessels.map((v) => {
               const isSelected = selectedVesselId === v.id;
               if (!v.lat || !v.lng) return null;
+
+              const vfLink =
+                v.imo && v.imo !== 'N/A' && v.imo !== 'S/D'
+                  ? `https://www.vesselfinder.com/vessels/details/${v.imo}`
+                  : `https://www.vesselfinder.com/vessels?name=${encodeURIComponent(v.name)}`;
 
               return (
                 <Marker
                   key={v.id}
                   position={[v.lat, v.lng]}
-                  icon={createVesselIcon(v.category, isSelected)}
+                  icon={createVesselIcon(
+                    v.category,
+                    isSelected,
+                    Boolean(v.aisLive),
+                    v.courseDeg || 0,
+                    v.speedKnots || 0,
+                    v.name
+                  )}
+                  zIndexOffset={isSelected ? 1000 : v.aisLive ? 700 : 400}
                   eventHandlers={{
                     click: () => onSelectVessel && onSelectVessel(v),
                   }}
@@ -380,22 +493,32 @@ export const MaritimeMap = ({
                   <Tooltip direction="top" offset={[0, -20]} opacity={0.95}>
                     <div className="text-center font-sans">
                       <span className="font-black text-xs block text-slate-900">{v.name}</span>
-                      <span className="text-[10px] text-slate-600">{v.type} · {v.paxCapacity} pax</span>
+                      <span className="text-[10px] text-slate-600">
+                        {v.type} · {v.paxCapacity} pax {v.aisLive ? `· AIS ${v.aisReported}` : ''}
+                      </span>
                     </div>
                   </Tooltip>
 
                   <Popup className="custom-vessel-popup">
-                    <div className="p-3 max-w-[280px] space-y-2 font-sans">
-                      <div className="flex items-center justify-between border-b pb-1.5">
-                        <span className="text-[9px] font-black uppercase tracking-wider text-blue-600">
-                          Ficha AIS Cotejada
+                    <div className="p-2.5 max-w-[285px] space-y-2 font-sans">
+                      <div className="flex items-center justify-between gap-2 border-b pb-1.5">
+                        <span
+                          className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full ${
+                            v.aisLive
+                              ? 'bg-emerald-100 text-emerald-700'
+                              : 'bg-blue-100 text-blue-700'
+                          }`}
+                        >
+                          {v.aisLive ? `AIS Vivo · ${v.aisReported}` : 'Cotejo DPP Oficial'}
                         </span>
                         <span className="text-xs">{v.flag}</span>
                       </div>
 
                       <div>
                         <h4 className="text-sm font-black text-slate-900 leading-tight">{v.name}</h4>
-                        <span className="text-[10px] text-slate-500 font-medium block mt-0.5">{v.type}</span>
+                        <span className="text-[10px] text-slate-500 font-medium block mt-0.5">
+                          {v.type} · {v.agencyName}
+                        </span>
                       </div>
 
                       <div className="grid grid-cols-2 gap-1.5 bg-slate-50 p-2 rounded-xl text-[10px]">
@@ -404,33 +527,37 @@ export const MaritimeMap = ({
                           <span className="font-bold text-blue-600 text-xs">{v.paxCapacity} pax</span>
                         </div>
                         <div>
-                          <span className="text-slate-400 block">Tripulación:</span>
+                          <span className="text-slate-400 block">Tripulación est.:</span>
                           <span className="font-bold text-slate-700 text-xs">{v.crewCount || 0} pers.</span>
                         </div>
                         <div>
-                          <span className="text-slate-400 block">MMSI:</span>
-                          <span className="font-mono text-slate-700">{v.mmsi}</span>
+                          <span className="text-slate-400 block">IMO / MMSI:</span>
+                          <span className="font-mono text-slate-700">{v.imo || 'S/D'} / {v.mmsi}</span>
                         </div>
                         <div>
-                          <span className="text-slate-400 block">Velocidad:</span>
-                          <span className="font-mono text-emerald-600 font-bold">{v.speed}</span>
+                          <span className="text-slate-400 block">Velocidad / Rumbo:</span>
+                          <span className="font-mono text-emerald-600 font-bold">
+                            {v.speed} {v.course ? `· ${v.course}` : ''}
+                          </span>
                         </div>
                       </div>
 
                       <div className="text-[10px] text-slate-600 space-y-0.5">
                         <div><strong className="text-slate-700">Ubicación:</strong> {v.locationName}</div>
                         <div><strong className="text-slate-700">Estado:</strong> {v.status}</div>
-                        <div><strong className="text-slate-700">Operador:</strong> {v.agencyName}</div>
+                        {v.arrival && (
+                          <div><strong className="text-slate-700">Arribo / Partida:</strong> {v.arrival} → {v.departure}</div>
+                        )}
                       </div>
 
                       <div className="pt-2 border-t flex items-center justify-between gap-2">
                         <a
-                          href={`https://www.vesselfinder.com/vessels?name=${encodeURIComponent(v.name)}`}
+                          href={vfLink}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="flex items-center gap-1 text-[10px] font-bold text-blue-600 hover:text-blue-800 underline"
                         >
-                          Ver en VesselFinder <ExternalLink className="w-3 h-3" />
+                          VesselFinder AIS <ExternalLink className="w-3 h-3" />
                         </a>
                         <a
                           href="https://opencpn.org/"
