@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { Cloud, CloudRain, CloudSnow, Sun, CloudFog, CloudLightning, Wind, Droplets, Thermometer, AlertCircle, Sunrise, Sunset, SunDim, AlertTriangle, Activity, ExternalLink, ChevronRight } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Cloud, CloudRain, CloudSnow, Sun, CloudFog, CloudLightning, Wind, Droplets, Thermometer, AlertCircle, Sunrise, Sunset, SunDim, AlertTriangle, Activity, ExternalLink, ShieldCheck } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import { motion, AnimatePresence } from 'framer-motion';
+import type { SmnAlert } from '@/app/api/alerts/route';
 
 const EarthquakeMap = dynamic(() => import('./EarthquakeMap'), {
   ssr: false,
@@ -102,6 +103,50 @@ const getDayName = (isoString: string, index: number) => {
   return date.toLocaleDateString('es-AR', { weekday: 'short' }).replace('.', '');
 };
 
+const TDF_CITY_IDS = new Set(['ushuaia', 'riogrande', 'tolhuin']);
+
+const ALERT_BADGE_STYLES: Record<
+  SmnAlert['level'],
+  { pill: string; card: string; accent: string }
+> = {
+  rojo: {
+    pill: 'bg-red-600 text-white border-red-400',
+    card: 'bg-red-950/70 border-red-400/70 text-white',
+    accent: 'text-red-200',
+  },
+  naranja: {
+    pill: 'bg-orange-500 text-white border-orange-300',
+    card: 'bg-orange-950/65 border-orange-400/70 text-white',
+    accent: 'text-orange-200',
+  },
+  amarillo: {
+    pill: 'bg-amber-400 text-slate-950 border-amber-200',
+    card: 'bg-slate-900/65 border-amber-400/75 text-white',
+    accent: 'text-amber-300',
+  },
+  verde: {
+    pill: 'bg-emerald-500/20 text-emerald-100 border-emerald-300/40',
+    card: 'bg-emerald-950/40 border-emerald-400/40 text-white',
+    accent: 'text-emerald-200',
+  },
+};
+
+function formatAlertShortWindow(alert: SmnAlert): string {
+  const dayLabel = alert.dayOffset === 0 ? 'Hoy' : alert.dayOffset === 1 ? 'Mañana' : 'Pasado';
+  try {
+    const start = alert.onset ? new Date(alert.onset) : null;
+    const end = alert.expires ? new Date(alert.expires) : null;
+    if (start && end && !Number.isNaN(start.getTime()) && !Number.isNaN(end.getTime())) {
+      const s = start.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false });
+      const e = end.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false });
+      return `${dayLabel} · ${s}–${e} hs`;
+    }
+  } catch {
+    // ignore
+  }
+  return dayLabel;
+}
+
 const StatusCarousel = ({ items, type }: { items: any[], type: 'alert' | 'quake' }) => {
   const [index, setIndex] = useState(0);
 
@@ -138,11 +183,11 @@ const StatusCarousel = ({ items, type }: { items: any[], type: 'alert' | 'quake'
              {type === 'alert' ? <AlertTriangle className="w-3.5 h-3.5 text-yellow-500 shrink-0" /> : <Activity className="w-3.5 h-3.5 text-red-500 shrink-0" />}
              <div className="flex flex-col min-w-0 flex-1">
                 <span className="text-[9px] font-black text-slate-800 dark:text-white/90 uppercase truncate tracking-tight">
-                    {type === 'alert' ? current.title : `${current.properties.mag.toFixed(1)}M - ${current.properties.place}`}
+                    {type === 'alert' ? `${current.levelLabel}: ${current.event}` : `${current.properties.mag.toFixed(1)}M - ${current.properties.place}`}
                 </span>
              </div>
              <span className="text-[8px] font-black text-slate-400 dark:text-gray-500 uppercase shrink-0">
-                {type === 'alert' ? current.date : new Date(current.properties.time).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
+                {type === 'alert' ? formatAlertShortWindow(current) : new Date(current.properties.time).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
              </span>
           </motion.div>
        </AnimatePresence>
@@ -157,10 +202,17 @@ export default function WeatherDashboard() {
   const [error, setError] = useState<string | null>(null);
   
   // New States for Alerts/Quakes
-  const [alerts, setAlerts] = useState<any[]>([]);
+  const [allAlerts, setAllAlerts] = useState<SmnAlert[]>([]);
+  const [alertsLoading, setAlertsLoading] = useState(true);
   const [quakes, setQuakes] = useState<any[]>([]);
 
+  const tdfAlerts = useMemo(
+    () => allAlerts.filter((a) => a.isTdf),
+    [allAlerts]
+  );
+
   useEffect(() => {
+    let isMounted = true;
     const fetchWeather = async () => {
       try {
         setLoading(true);
@@ -168,24 +220,50 @@ export default function WeatherDashboard() {
         const res = await fetch('/api/weather');
         if (!res.ok) throw new Error('Error de red al cargar clima');
         const data = await res.json();
-        setDataList(data);
+        if (isMounted) setDataList(data);
       } catch (err) {
         console.error('Error fetching weather data:', err);
-        setError('No se pudo cargar la información del clima. Intente nuevamente.');
+        if (isMounted) setError('No se pudo cargar la información del clima. Intente nuevamente.');
       } finally {
-        setLoading(false);
+        if (isMounted) setLoading(false);
       }
     };
 
+    // Carga el Sistema de Alerta Temprana (SAT - SMN) en lotes livianos para Cloudflare Workers
     const fetchAlerts = async () => {
-        try {
-            const res = await fetch('/api/alerts');
-            const data = await res.json();
-            const tdfAlerts = Array.isArray(data) ? data.filter((a: any) => 
-                Object.values(a.zones || {}).some((z: any) => z.toLowerCase().includes('tierra del fuego'))
-            ) : [];
-            setAlerts(tdfAlerts);
-        } catch (e) { console.error(e); }
+      try {
+        if (isMounted) setAlertsLoading(true);
+        const idxRes = await fetch('/api/alerts?mode=index');
+        if (!idxRes.ok) {
+          if (isMounted) setAlertsLoading(false);
+          return;
+        }
+        const idxData = await idxRes.json();
+        const totalBatches = Math.min(Number(idxData?.totalBatches) || 1, 6);
+        const collected = new Map<string, SmnAlert>();
+
+        await Promise.all(
+          Array.from({ length: totalBatches }, (_, batchIdx) =>
+            fetch(`/api/alerts?batch=${batchIdx}`)
+              .then((r) => (r.ok ? r.json() : null))
+              .then((payload) => {
+                if (payload && Array.isArray(payload.alerts)) {
+                  (payload.alerts as SmnAlert[]).forEach((al) => {
+                    collected.set(al.id, al);
+                  });
+                  if (isMounted) {
+                    setAllAlerts(Array.from(collected.values()));
+                  }
+                }
+              })
+              .catch(() => {})
+          )
+        );
+      } catch (e) {
+        console.error('Error fetching SMN SAT alerts:', e);
+      } finally {
+        if (isMounted) setAlertsLoading(false);
+      }
     };
 
     const fetchQuakes = async () => {
@@ -197,7 +275,7 @@ export default function WeatherDashboard() {
             const top3 = [...(southAmEqs.length >= 3 ? southAmEqs : features)]
                 .sort((a, b) => b.properties.time - a.properties.time)
                 .slice(0, 5);
-            setQuakes(top3);
+            if (isMounted) setQuakes(top3);
         } catch (e) { console.error(e); }
     };
 
@@ -211,7 +289,10 @@ export default function WeatherDashboard() {
         fetchQuakes();
     }, 15 * 60 * 1000); // 15 mins
 
-    return () => clearInterval(interval);
+    return () => {
+      isMounted = false;
+      clearInterval(interval);
+    };
   }, []);
 
   if (loading && dataList.length === 0) {
@@ -239,6 +320,17 @@ export default function WeatherDashboard() {
 
   const currentData = dataList[selectedIndex];
   const gradientClass = getWeatherGradient(currentData.current.weatherCode);
+  const isTdfCity = TDF_CITY_IDS.has(currentData.id);
+  const currentCityAlerts = isTdfCity
+    ? tdfAlerts
+        .filter((a) => a.tdfCities.includes(currentData.id) || a.tdfCities.length === 0)
+        .sort((a, b) => {
+          const rank: Record<SmnAlert['level'], number> = { verde: 0, amarillo: 1, naranja: 2, rojo: 3 };
+          if (rank[b.level] !== rank[a.level]) return rank[b.level] - rank[a.level];
+          return a.dayOffset - b.dayOffset;
+        })
+    : [];
+  const primaryCityAlert = currentCityAlerts[0] || null;
 
   return (
     <div className="w-full flex flex-col gap-6">
@@ -281,17 +373,70 @@ export default function WeatherDashboard() {
             {/* Left: Current Weather */}
             <div className="lg:col-span-5 flex flex-col justify-between">
               <div>
-                <div className="flex items-center gap-3 mb-2">
+                <div className="flex items-center gap-2.5 flex-wrap mb-2">
                   <span className="text-[10px] font-black uppercase tracking-widest bg-black/20 px-3 py-1 rounded-full backdrop-blur-md">
                     AHORA
                   </span>
                   <span className="text-sm font-semibold text-slate-900 dark:text-white/80">Hoy, {new Date().toLocaleDateString('es-AR')}</span>
+                  {isTdfCity && !primaryCityAlert && !alertsLoading && (
+                    <a
+                      href="#mapa-alerta-temprana"
+                      className="inline-flex items-center gap-1.5 text-[10px] font-bold bg-emerald-950/35 hover:bg-emerald-950/50 text-emerald-100 border border-emerald-300/35 px-2.5 py-0.5 rounded-full backdrop-blur-md transition-colors"
+                      title="Ver Mapa de Alerta Temprana SMN"
+                    >
+                      <ShieldCheck className="w-3 h-3 text-emerald-300" />
+                      <span>SMN TDF: Sin alertas</span>
+                    </a>
+                  )}
                 </div>
                 <h1 className="text-4xl md:text-6xl font-extrabold tracking-tight mt-4 drop-shadow-sm leading-none">{currentData.name}</h1>
                 <p className="text-xl md:text-2xl font-medium text-slate-900 dark:text-white/90 mt-2 flex items-center gap-3">
                   {getWeatherIcon(currentData.current.weatherCode, "w-8 h-8")} 
                   {getWeatherDescription(currentData.current.weatherCode)}
                 </p>
+
+                {/* Breve detalle de Alerta Temprana SMN para Tierra del Fuego (solo si existe alerta activa) */}
+                {isTdfCity && primaryCityAlert && (
+                  <div
+                    className={`mt-4 p-3.5 rounded-2xl border backdrop-blur-md shadow-lg ${ALERT_BADGE_STYLES[primaryCityAlert.level].card}`}
+                  >
+                    <div className="flex items-center justify-between gap-2 flex-wrap mb-1.5">
+                      <span
+                        className={`inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${ALERT_BADGE_STYLES[primaryCityAlert.level].pill}`}
+                      >
+                        <AlertTriangle className="w-3 h-3" />
+                        {primaryCityAlert.levelLabel} · {primaryCityAlert.event}
+                      </span>
+                      <span className={`text-[10px] font-bold ${ALERT_BADGE_STYLES[primaryCityAlert.level].accent}`}>
+                        {formatAlertShortWindow(primaryCityAlert)}
+                      </span>
+                    </div>
+                    <p className="text-xs leading-relaxed text-white/95 line-clamp-3">
+                      {primaryCityAlert.description}
+                    </p>
+                    <div className="flex items-center justify-between gap-3 mt-2 pt-2 border-t border-white/15">
+                      <a
+                        href="#mapa-alerta-temprana"
+                        className="text-[10px] font-black uppercase tracking-wider text-white/90 hover:text-white underline underline-offset-2"
+                      >
+                        Ver en el mapa ↓
+                      </a>
+                      <a
+                        href="https://www.smn.gob.ar/alertas"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[10px] font-bold text-white/85 hover:text-white"
+                      >
+                        SMN Oficial <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+                    {currentCityAlerts.length > 1 && (
+                      <span className="block text-[10px] font-semibold text-white/75 mt-1">
+                        +{currentCityAlerts.length - 1} {currentCityAlerts.length - 1 === 1 ? 'alerta adicional' : 'alertas adicionales'} para Tierra del Fuego
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-col gap-2 mt-12">
@@ -377,20 +522,38 @@ export default function WeatherDashboard() {
       {/* Alertas Tempranas y Sismos */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 pb-8">
         
-        {/* SMN Alertas Custom Map */}
-        <div className="bg-white dark:bg-[#121212] border border-slate-300 dark:border-[#222] rounded-3xl p-0 relative overflow-hidden flex flex-col shadow-lg group hover:border-slate-300 dark:border-[#333] transition-colors">
-           <div className="p-6 pb-4 flex items-center justify-between border-b border-slate-300 dark:border-[#222] bg-white dark:bg-[#121212] z-10 shrink-0">
-              <div className="flex items-center gap-3 text-yellow-500">
-                 <AlertTriangle className="w-6 h-6" />
-                 <h3 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">Alertas Meteorológicas</h3>
+        {/* SMN Mapa de Alerta Temprana (SAT) */}
+        <div
+          id="mapa-alerta-temprana"
+          className="bg-white dark:bg-[#121212] border border-slate-300 dark:border-[#222] rounded-3xl p-0 relative overflow-hidden flex flex-col shadow-lg group hover:border-slate-300 dark:border-[#333] transition-colors scroll-mt-24"
+        >
+           <div className="p-5 pb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-300 dark:border-[#222] bg-white dark:bg-[#121212] z-10 shrink-0">
+              <div className="flex items-center gap-3 text-amber-500">
+                 <AlertTriangle className="w-6 h-6 shrink-0" />
+                 <div>
+                   <h3 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight leading-tight">
+                     Mapa de Alerta Temprana (SMN)
+                   </h3>
+                   <span className="text-[10px] font-semibold text-slate-500 block">
+                     Sistema de Alerta Temprana · Servicio Meteorológico Nacional
+                   </span>
+                 </div>
               </div>
-              <div className="flex gap-3 items-center">
-                 <StatusCarousel items={alerts} type="alert" />
-                 <span className="text-[9px] uppercase font-black bg-yellow-500/10 text-yellow-500 px-2.5 py-1.5 rounded-lg border border-yellow-500/20 hidden sm:block">Mapa Activo</span>
+              <div className="flex gap-2 items-center flex-wrap">
+                 <StatusCarousel items={tdfAlerts} type="alert" />
+                 <a
+                   href="https://www.smn.gob.ar/alertas"
+                   target="_blank"
+                   rel="noopener noreferrer"
+                   className="inline-flex items-center gap-1.5 text-[10px] uppercase font-black bg-[#0f4c81]/10 hover:bg-[#0f4c81] text-[#0f4c81] hover:text-white px-2.5 py-1.5 rounded-lg border border-[#0f4c81]/25 transition-colors"
+                 >
+                   <span>SMN Oficial</span>
+                   <ExternalLink className="w-3 h-3" />
+                 </a>
               </div>
            </div>
-           <div className="w-full h-[350px] md:h-[500px] bg-white dark:bg-[#0c0c0c] relative isolate">
-              <WeatherAlertMap />
+           <div className="w-full h-[380px] md:h-[520px] bg-white dark:bg-[#0c0c0c] relative isolate">
+              <WeatherAlertMap alerts={allAlerts} loading={alertsLoading} />
            </div>
         </div>
 
