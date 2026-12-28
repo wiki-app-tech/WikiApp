@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo, useEffect } from 'react';
+import BoletinOficialIcon from './BoletinOficialIcon';
 import { 
   Building, 
   Search, 
@@ -1115,7 +1116,7 @@ export default function BoletinesDashboard({ onScrollToTop }: { onScrollToTop?: 
                 : 'text-slate-600 dark:text-gray-400 hover:bg-slate-100 dark:hover:bg-white/5'
             }`}
           >
-            <BookOpen className="w-4 h-4" />
+            <BoletinOficialIcon className="w-4 h-4" />
             Digesto & Boletines
           </button>
           
@@ -1152,8 +1153,8 @@ export default function BoletinesDashboard({ onScrollToTop }: { onScrollToTop?: 
           <header className="flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center gap-3 flex-wrap">
-                <div className="w-10 h-10 rounded-2xl bg-blue-600/20 flex items-center justify-center shrink-0">
-                  <BookOpen className="w-5 h-5 text-blue-500" />
+                <div className="w-10 h-10 rounded-2xl bg-blue-600/15 flex items-center justify-center shrink-0">
+                  <BoletinOficialIcon className="w-6 h-6 text-blue-600 dark:text-blue-400" />
                 </div>
                 <h1 className="text-2xl md:text-3xl font-black text-slate-900 dark:text-white tracking-tighter uppercase font-display">
                   Digesto & Boletines Oficiales

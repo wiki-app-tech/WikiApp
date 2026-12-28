@@ -6,6 +6,7 @@ import { LayoutDashboard, Compass, Settings, Bookmark, Search, Cloud, ChevronRig
 import { shareArticleToWhatsApp, shareArticleToTelegram, shareArticleToInstagram } from '@/utils/shareArticle';
 import TdfStickyStatusBar from './TdfStickyStatusBar';
 import TdfThreeTierFeed from './TdfThreeTierFeed';
+import BoletinOficialIcon from './BoletinOficialIcon';
 import { getActiveTdfAlerts, type TdfCity } from '@/utils/tdfIntelligence';
 import { useTheme } from 'next-themes';
 import { useAutoRefresh } from '@/hooks/useAutoRefresh';
@@ -892,7 +893,7 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
             { id: 'home', icon: LayoutDashboard, label: 'Información al día', sub: 'Inicio TDF' },
             { id: 'explore', icon: Newspaper, label: 'Fuentes de Noticias', sub: 'Medios' },
             { id: 'instagram', icon: Share2, label: 'Redes Sociales', sub: 'Multiplataforma' },
-            { id: 'boletines', icon: Newspaper, label: 'Digesto y Boletines', sub: 'Oficial' },
+            { id: 'boletines', icon: BoletinOficialIcon, label: 'Digesto y Boletines', sub: 'Oficial' },
             { id: 'weather', icon: Cloud, label: 'Clima y Alertas', sub: 'Meteorología' },
             { id: 'guia', icon: Map, label: 'Guía Fueguina', sub: 'Senderos y Servicios' },
             { id: 'reports', icon: FileText, label: 'Informes Provinciales', sub: 'Reportes' },
@@ -1890,7 +1891,7 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                 {[
                   { id: 'instagram', icon: Share2, title: 'Redes Sociales', desc: 'Cuentas & Multiplataforma', color: 'text-indigo-600 bg-indigo-500/10' },
                   { id: 'guia', icon: Map, title: 'Guía Fueguina', desc: 'Senderos & Turismo', color: 'text-emerald-500 bg-emerald-500/10' },
-                  { id: 'boletines', icon: Newspaper, title: 'Digesto & Boletines', desc: 'Leyes y Decretos', color: 'text-blue-500 bg-blue-500/10' },
+                  { id: 'boletines', icon: BoletinOficialIcon, title: 'Digesto & Boletines', desc: 'Leyes y Decretos', color: 'text-blue-500 bg-blue-500/10' },
                   { id: 'security', icon: ShieldCheck, title: 'Seguridad', desc: 'Ruta 3 & Auditoría', color: 'text-red-500 bg-red-500/10' },
                   { id: 'logistics', icon: Anchor, title: 'Arribos & Tráfico', desc: 'Barcos y Vuelos', color: 'text-orange-500 bg-orange-500/10' },
                   { id: 'reports', icon: FileText, title: 'Informes', desc: 'Análisis Estratégico', color: 'text-indigo-500 bg-indigo-500/10' },
