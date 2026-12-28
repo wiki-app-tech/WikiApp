@@ -46,6 +46,9 @@ const HomeInstagramSection = dynamic(() => import('./HomeInstagramSection'), {
 const LogisticsDashboard = dynamic(() => import('./LogisticsDashboard'), {
   loading: () => <TabLoadingSkeleton title="Cargando Control de Arribos Regional..." />
 });
+const RssLiveFeed = dynamic(() => import('./RssLiveFeed'), {
+  loading: () => <TabLoadingSkeleton title="Conectando en tiempo real con sitios RSS..." />
+});
 
 const WeatherAlertMap = dynamic(() => import('./WeatherAlertMap'), {
     ssr: false,
@@ -1152,8 +1155,8 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                     </div>
                   )}
 
-                  {/* FLUJO UNIFICADO DE ARTÍCULOS (DE LO MÁS RECIENTE A LO MÁS ANTIGUO: TARJETA CON IMAGEN / LISTA SIN IMAGEN) */}
-                  {(activeTab === 'home' || activeTab === 'explore') && (
+                  {/* FLUJO DE INICIO: Noticias TDF + Redes Sociales */}
+                  {activeTab === 'home' && (
                     <TdfThreeTierFeed
                       articles={filteredArticles}
                       feedsMap={feedsMap}
@@ -1169,7 +1172,19 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                       syncTime={syncTime}
                       readArticleIds={readArticleIds}
                       onMarkArticleRead={markArticleRead}
-                      showDailySummary={activeTab === 'home'}
+                      showDailySummary={true}
+                      onScrollToTop={handleScrollFeedToTop}
+                    />
+                  )}
+
+                  {/* FUENTES DE NOTICIAS: SOLO TARJETAS EN TIEMPO REAL DE TODOS LOS SITIOS WEB CON RSS */}
+                  {activeTab === 'explore' && (
+                    <RssLiveFeed
+                      activeCategory={activeCategory}
+                      search={search}
+                      readArticleIds={readArticleIds}
+                      onSelectArticle={setSelectedArticle}
+                      onMarkArticleRead={markArticleRead}
                       onScrollToTop={handleScrollFeedToTop}
                     />
                   )}
