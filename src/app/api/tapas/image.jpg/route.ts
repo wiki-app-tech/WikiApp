@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 const ALLOWED_HOST_SUFFIXES = [
   'kiosko.net',
+  '2001online.com',
   'baenegocios.com',
   'cronica.com.ar',
   'perfil.com',

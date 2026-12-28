@@ -17,7 +17,7 @@ interface TapasItem {
 }
 
 const CATEGORY_CHUNKS: Record<'internacionales' | 'nacionales' | 'provinciales', number[]> = {
-  internacionales: [0],
+  internacionales: [0, 1],
   nacionales: [0, 1, 2, 3, 4],
   provinciales: [1, 2],
 };

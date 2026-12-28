@@ -344,6 +344,27 @@ async function scrapeElIndependiente(): Promise<string> {
   return fallback;
 }
 
+async function scrapeDiario2001(): Promise<string> {
+  try {
+    const res = await fetchWithTimeout('https://2001online.com/', {}, 4500);
+    if (res.ok) {
+      // El bloque <div class="revista_main"> con la portada del día está en los primeros ~40 KB
+      const html = await readTextLimited(res, 65_000);
+      const portadaMatch =
+        html.match(/class=["']revista_main["'][\s\S]{0,600}?src=["'](https:\/\/pxcdn\.2001online\.com\/[^"']+\.(?:jpe?g|webp|png)(?:\?[^"']*)?)["']/i) ||
+        html.match(/alt=["']Imagen portada["'][\s\S]{0,200}?src=["'](https:\/\/pxcdn\.2001online\.com\/[^"']+\.(?:jpe?g|webp|png)(?:\?[^"']*)?)["']/i) ||
+        html.match(/href=["'](https:\/\/pxcdn\.2001online\.com\/[^"']+\.jpe?g)["'][^>]*rel=["']galleryDiarios["']/i);
+      if (portadaMatch && portadaMatch[1]) {
+        // Quitar ?cw=600 para obtener el JPG original en resolución completa
+        return portadaMatch[1].replace(/\?.*$/, '');
+      }
+    }
+  } catch {
+    // fallback a Kiosko abajo
+  }
+  return scrapeKiosko('https://es.kiosko.net/ve/np/ve_2001.html', 've', 've_2001');
+}
+
 function buildSourcesDef(): Record<TapasCategory, SourceDef[]> {
   return {
     // Internacionales: 100% deterministic Kiosko URLs (0 Worker HTTP fetches, <0.1 ms CPU)
@@ -351,7 +372,7 @@ function buildSourcesDef(): Record<TapasCategory, SourceDef[]> {
       { id: 'abc', name: 'ABC', countryOrRegion: 'España', url: 'https://es.kiosko.net/es/np/abc.html', chunk: 0, scraper: () => Promise.resolve(getKioskoUrl('es', 'abc')) },
       { id: 'wsj', name: 'The Wall Street Journal', countryOrRegion: 'Estados Unidos', url: 'https://es.kiosko.net/us/np/wsj.html', chunk: 0, scraper: () => Promise.resolve(getKioskoUrl('us', 'wsj')) },
       { id: 'mercurio', name: 'El Mercurio', countryOrRegion: 'Chile', url: 'https://es.kiosko.net/cl/np/cl_mercurio.html', chunk: 0, scraper: () => Promise.resolve(getKioskoUrl('cl', 'cl_mercurio')) },
-      { id: 've_2001', name: '2001', countryOrRegion: 'Venezuela', url: 'https://es.kiosko.net/ve/np/ve_2001.html', chunk: 0, scraper: () => Promise.resolve(getKioskoUrl('ve', 've_2001')) },
+      { id: 've_2001', name: '2001', countryOrRegion: 'Venezuela', url: 'https://2001online.com/', chunk: 1, scraper: () => scrapeDiario2001() },
       { id: 'nacion_br', name: 'La Nación', countryOrRegion: 'Brasil', url: 'https://es.kiosko.net/py/np/nacion.html', chunk: 0, scraper: () => Promise.resolve(getKioskoUrl('py', 'nacion')) },
       { id: 'elpais_uy', name: 'El País', countryOrRegion: 'Uruguay', url: 'https://es.kiosko.net/uy/np/uy_elpais.html', chunk: 0, scraper: () => Promise.resolve(getKioskoUrl('uy', 'uy_elpais')) },
       { id: 'potosi', name: 'El Potosí', countryOrRegion: 'Bolivia', url: 'https://es.kiosko.net/bo/np/potosi.html', chunk: 0, scraper: () => Promise.resolve(getKioskoUrl('bo', 'potosi')) },
