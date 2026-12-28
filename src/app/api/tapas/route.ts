@@ -96,7 +96,7 @@ function maybeUnescapeSlashes(html: string): string {
   return html.includes('\\/') ? html.replace(/\\\//g, '/') : html;
 }
 
-async function scrapeKiosko(url: string, country: string, code: string): Promise<string> {
+async function scrapeKiosko(url: string, country: string, code: string, fallbackUrl?: string): Promise<string> {
   try {
     const res = await fetchWithTimeout(url, {}, 4000);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -106,9 +106,9 @@ async function scrapeKiosko(url: string, country: string, code: string): Promise
     if (match) {
       return match[0].startsWith('//') ? `https:${match[0]}` : match[0];
     }
-    return getKioskoUrl(country, code);
+    return fallbackUrl || getKioskoUrl(country, code);
   } catch {
-    return getKioskoUrl(country, code);
+    return fallbackUrl || getKioskoUrl(country, code);
   }
 }
 
@@ -455,7 +455,7 @@ function buildSourcesDef(): Record<TapasCategory, SourceDef[]> {
       { id: 'perfil', name: 'Perfil', countryOrRegion: 'Argentina', url: 'https://www.perfil.com/edicion-impresa', chunk: 1, scraper: () => scrapePerfil() },
       { id: 'cronica', name: 'Crónica', countryOrRegion: 'Argentina', url: 'https://www.cronica.com.ar/tapas/', chunk: 1, scraper: () => scrapeCronica() },
       { id: 'bae', name: 'BAE Negocios', countryOrRegion: 'Argentina', url: 'https://www.baenegocios.com/tapasbae/', chunk: 1, scraper: () => scrapeBae() },
-      { id: 'ambito', name: 'Ámbito Financiero', countryOrRegion: 'Argentina', url: 'https://es.kiosko.net/ar/np/ar_ambito.html', chunk: 0, scraper: () => Promise.resolve(getKioskoUrl('ar', 'ar_ambito')) },
+      { id: 'ambito', name: 'Ámbito Financiero', countryOrRegion: 'Argentina', url: 'https://es.kiosko.net/ar/np/ar_ambito.html', chunk: 3, scraper: () => scrapeKiosko('https://es.kiosko.net/ar/np/ar_ambito.html', 'ar', 'ar_ambito', 'https://img.kiosko.net/2023/05/22/ar/ar_ambito.750.jpg') },
       { id: 'cronista', name: 'El Cronista', countryOrRegion: 'Argentina', url: 'https://es.kiosko.net/ar/np/ar_cronista.html', chunk: 0, scraper: () => Promise.resolve(getKioskoUrl('ar', 'ar_cronista')) },
       { id: 'lavoz', name: 'La Voz del Interior', countryOrRegion: 'Córdoba', url: 'https://servicios.lavoz.com.ar/edicion-impresa', chunk: 0, scraper: () => Promise.resolve(getKioskoUrl('ar', 'ar_voz_interior')) },
       { id: 'lacapital_rosario', name: 'La Capital', countryOrRegion: 'Rosario', url: 'https://www.lacapital.com.ar/', chunk: 0, scraper: () => Promise.resolve(getKioskoUrl('ar', 'ar_capital_rosario')) },
