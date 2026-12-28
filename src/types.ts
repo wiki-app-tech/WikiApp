@@ -32,6 +32,8 @@ export interface FeedSource {
   avatarUrl?: string;
 }
 
+export type SocialPlatform = 'instagram' | 'youtube' | 'telegram' | 'bluesky' | 'oficiales';
+
 export interface Article {
   id: string;
   title: string;
@@ -48,6 +50,7 @@ export interface Article {
   sourceCategory?: string;
   username?: string;
   avatarUrl?: string;
+  socialPlatform?: SocialPlatform;
 }
 
 export interface FeedData {

@@ -1,60 +1,206 @@
 import { NextResponse } from 'next/server';
-import type { Article } from '@/types';
+import type { Article, SocialPlatform } from '@/types';
 import { readPublicJson, tryWritePublicJson } from '@/utils/publicData';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-let lastOriginIgSyncMs = 0;
-let cachedLiveSocialArticles: Article[] = [];
-const publishedInMemoryPosts: Article[] = [];
-const IG_ORIGIN_SYNC_COOLDOWN_MS = 60 * 1000; // 60 segundos entre consultas en vivo al origen
+interface AccountMeta {
+  sourceName: string;
+  avatarUrl?: string;
+  category: string;
+  defaultLink: string;
+  platform: SocialPlatform;
+  scope: 'provincial' | 'nacional';
+}
 
-const ACCOUNT_METADATA: Record<string, { sourceName: string; avatarUrl: string; category: string; defaultLink: string }> = {
+const ACCOUNT_METADATA: Record<string, AccountMeta> = {
+  // ── Instagram & Cuentas TDF ──
   'la_gentetv': {
     sourceName: 'La Gente TV',
     avatarUrl: '/images/instagram/la_gentetv_avatar.jpg',
     category: 'noticias',
-    defaultLink: 'https://www.instagram.com/la_gentetv'
+    defaultLink: 'https://www.instagram.com/la_gentetv',
+    platform: 'instagram',
+    scope: 'provincial',
   },
   'findelmundo.gob.ar': {
     sourceName: 'Gobierno de Tierra del Fuego',
     avatarUrl: '/images/instagram/findelmundo_avatar.jpg',
     category: 'institucional',
-    defaultLink: 'https://www.instagram.com/findelmundo.gob.ar'
+    defaultLink: 'https://www.instagram.com/findelmundo.gob.ar',
+    platform: 'instagram',
+    scope: 'provincial',
   },
   'justiciatdf': {
     sourceName: 'Poder Judicial TDF',
     avatarUrl: '/images/instagram/justiciatdf_avatar.jpg',
     category: 'institucional',
-    defaultLink: 'https://www.instagram.com/justiciatdf'
+    defaultLink: 'https://www.instagram.com/justiciatdf',
+    platform: 'instagram',
+    scope: 'provincial',
   },
   'informatetdf': {
     sourceName: 'InforMate TDF',
     avatarUrl: '/images/instagram/informatetdf_avatar.jpg',
     category: 'noticias',
-    defaultLink: 'https://www.instagram.com/informatetdf'
+    defaultLink: 'https://www.instagram.com/informatetdf',
+    platform: 'instagram',
+    scope: 'provincial',
   },
   'sumemostolhuin': {
     sourceName: 'Sumemos Tolhuin',
     avatarUrl: '/images/instagram/sumemostolhuin_avatar.jpg',
     category: 'comunidad',
-    defaultLink: 'https://www.instagram.com/sumemostolhuin'
-  }
+    defaultLink: 'https://www.instagram.com/sumemostolhuin',
+    platform: 'instagram',
+    scope: 'provincial',
+  },
+
+  // ── YouTube (Canales TDF y Nacionales) ──
+  'TVPublicaFueguina': {
+    sourceName: 'TV Pública Fueguina',
+    category: 'medios',
+    defaultLink: 'https://www.youtube.com/@TVPublicaFueguina',
+    platform: 'youtube',
+    scope: 'provincial',
+  },
+  'info3noticias': {
+    sourceName: 'Info3 Noticias Ushuaia',
+    category: 'noticias',
+    defaultLink: 'https://www.youtube.com/@info3noticias',
+    platform: 'youtube',
+    scope: 'provincial',
+  },
+  'GobiernodeTierradelFuego': {
+    sourceName: 'Gobierno TDF · YouTube',
+    avatarUrl: '/images/instagram/findelmundo_avatar.jpg',
+    category: 'institucional',
+    defaultLink: 'https://www.youtube.com/@GobiernodeTierradelFuego',
+    platform: 'youtube',
+    scope: 'provincial',
+  },
+  'todonoticias_yt': {
+    sourceName: 'TN Todo Noticias',
+    category: 'noticias',
+    defaultLink: 'https://www.youtube.com/@todonoticias',
+    platform: 'youtube',
+    scope: 'nacional',
+  },
+  'lanacion_yt': {
+    sourceName: 'LA NACION · Video',
+    category: 'noticias',
+    defaultLink: 'https://www.youtube.com/@lanacion',
+    platform: 'youtube',
+    scope: 'nacional',
+  },
+
+  // ── Telegram (Canales Públicos) ──
+  'todonoticias': {
+    sourceName: 'TN · Canal Telegram',
+    category: 'noticias',
+    defaultLink: 'https://t.me/s/todonoticias',
+    platform: 'telegram',
+    scope: 'nacional',
+  },
+  'clarincom': {
+    sourceName: 'Clarín · Canal Telegram',
+    category: 'noticias',
+    defaultLink: 'https://t.me/s/clarincom',
+    platform: 'telegram',
+    scope: 'nacional',
+  },
+  'telefenoticias': {
+    sourceName: 'Telefe Noticias · Telegram',
+    category: 'noticias',
+    defaultLink: 'https://t.me/s/telefenoticias',
+    platform: 'telegram',
+    scope: 'nacional',
+  },
+
+  // ── Bluesky (Red Social Abierta) ──
+  'turismotdf.bsky.social': {
+    sourceName: 'Turismo TDF · Fin del Mundo',
+    category: 'turismo',
+    defaultLink: 'https://bsky.app/profile/turismotdf.bsky.social',
+    platform: 'bluesky',
+    scope: 'provincial',
+  },
+  'chequeado.com.web.brid.gy': {
+    sourceName: 'Chequeado · Verificación',
+    category: 'verificacion',
+    defaultLink: 'https://bsky.app/profile/chequeado.com.web.brid.gy',
+    platform: 'bluesky',
+    scope: 'nacional',
+  },
+
+  // ── Cuentas Públicas & Portales Oficiales TDF ──
+  'airelibrefm': {
+    sourceName: 'Aire Libre FM 96.3',
+    category: 'noticias',
+    defaultLink: 'https://www.airelibre.com.ar/',
+    platform: 'oficiales',
+    scope: 'provincial',
+  },
+  'resumenpolicialtdf': {
+    sourceName: 'Resumen Policial TDF',
+    category: 'policiales',
+    defaultLink: 'https://www.resumenpolicial.com.ar/',
+    platform: 'oficiales',
+    scope: 'provincial',
+  },
+  'untdf_oficial': {
+    sourceName: 'UNTDF · Universidad TDF',
+    category: 'educacion',
+    defaultLink: 'https://www.untdf.edu.ar/',
+    platform: 'oficiales',
+    scope: 'provincial',
+  },
+  'municipiodetolhuin': {
+    sourceName: 'Municipio de Tolhuin',
+    category: 'institucional',
+    defaultLink: 'https://tolhuin.gob.ar/',
+    platform: 'oficiales',
+    scope: 'provincial',
+  },
 };
+
+const PLATFORM_COOLDOWN_MS = 60 * 1000;
+const platformCache = new Map<SocialPlatform, { ts: number; articles: Article[] }>();
+const publishedInMemoryPosts: Article[] = [];
 
 function decodeHtml(str: string): string {
   return (str || '')
+    .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/gi, ' ')
     .replace(/&amp;/gi, '&')
     .replace(/&quot;/gi, '"')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
     .replace(/&#8220;|&#8221;|&ldquo;|&rdquo;/gi, '"')
-    .replace(/&#8216;|&#8217;|&lsquo;|&rsquo;/gi, "'")
+    .replace(/&#8216;|&#8217;|&lsquo;|&rsquo;|&#39;/gi, "'")
     .replace(/&#8211;|&#8212;|&ndash;|&mdash;/gi, '—')
-    .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(Number(d)))
-    .replace(/\s+/g, ' ')
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+/**
+ * Formatea el cuerpo editorial unificado (resumen limpio + hashtags)
+ * manteniendo el mismo formato de redacción en todas las plataformas.
+ */
+function formatEditorialCaption(body: string, hashtags: string, maxLen = 230): string {
+  const clean = body.trim();
+  const clipped =
+    clean.length > maxLen
+      ? `${clean.slice(0, maxLen).replace(/\s+\S*$/, '')}…`
+      : clean;
+  if (!hashtags) return clipped;
+  if (clipped.includes('#')) return clipped;
+  return `${clipped}\n\n${hashtags}`;
 }
 
 async function fetchJsonWithTimeout(url: string, timeoutMs = 4000): Promise<any | null> {
@@ -65,7 +211,7 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 4000): Promise<any 
       signal: controller.signal,
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
-        'Accept': 'application/json, application/xml, text/xml, */*;q=0.8',
+        Accept: 'application/json, */*;q=0.8',
       },
       redirect: 'follow',
     });
@@ -86,7 +232,7 @@ async function fetchTextWithTimeout(url: string, timeoutMs = 4000): Promise<stri
       signal: controller.signal,
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
-        'Accept': 'application/rss+xml, application/xml, text/xml, */*;q=0.8',
+        Accept: 'application/rss+xml, application/xml, text/xml, text/html, */*;q=0.8',
       },
       redirect: 'follow',
     });
@@ -99,14 +245,12 @@ async function fetchTextWithTimeout(url: string, timeoutMs = 4000): Promise<stri
   }
 }
 
-/**
- * Extrae las últimas publicaciones oficiales en vivo desde WordPress REST API usando _fields mínimos
- * (payload ~4 KB en lugar de ~400 KB con _embed, <1 ms de CPU en Cloudflare Workers Free)
- */
+// 1. WordPress REST API con _fields mínimos (~2-4 KB JSON, <0.5 ms CPU)
 async function fetchWordPressAccountPosts(
   apiUrl: string,
   username: string,
-  hashtags: string
+  hashtags: string,
+  limit = 4
 ): Promise<Article[]> {
   const posts = await fetchJsonWithTimeout(apiUrl);
   if (!Array.isArray(posts)) return [];
@@ -114,7 +258,7 @@ async function fetchWordPressAccountPosts(
   const meta = ACCOUNT_METADATA[username];
   const syncedAt = new Date().toISOString();
 
-  return posts.slice(0, 5).map((p: any): Article => {
+  return posts.slice(0, limit).map((p: any): Article => {
     const title = decodeHtml(p?.title?.rendered || 'Publicación oficial');
     const excerpt = decodeHtml(p?.excerpt?.rendered || title);
     const thumbnail =
@@ -129,12 +273,10 @@ async function fetchWordPressAccountPosts(
       isoDate = new Date(p.date).toISOString();
     }
 
-    const description = excerpt.length > 220 ? `${excerpt.slice(0, 220).replace(/\s+\S*$/, '')}…\n\n${hashtags}` : `${excerpt}\n\n${hashtags}`;
-
     return {
       id: `ig-live-${username.replace(/[^a-zA-Z0-9]/g, '-')}-${p.id}`,
       title,
-      description,
+      description: formatEditorialCaption(excerpt, hashtags),
       link: p?.link || meta?.defaultLink || `https://www.instagram.com/${username}`,
       originUrl: p?.link || meta?.defaultLink,
       originSyncedAt: syncedAt,
@@ -144,21 +286,20 @@ async function fetchWordPressAccountPosts(
       sourceId: `instagram-${username.replace(/[^a-zA-Z0-9]/g, '-')}`,
       sourceName: meta?.sourceName || username,
       sourceType: 'instagram',
-      sourceScope: 'provincial',
+      sourceScope: meta?.scope || 'provincial',
       sourceCategory: meta?.category || 'institucional',
       username,
+      socialPlatform: meta?.platform || 'oficiales',
     };
   });
 }
 
-/**
- * Extrae publicaciones recientes desde un RSS XML (ej. El Tolhuinense o puentes RSS de Instagram configurados vía env)
- */
+// 2. RSS XML (El Tolhuinense / puentes RSS)
 async function fetchRssAccountPosts(
   rssUrl: string,
   username: string,
   hashtags: string,
-  limit = 5
+  limit = 4
 ): Promise<Article[]> {
   const rawXml = await fetchTextWithTimeout(rssUrl);
   if (!rawXml) return [];
@@ -176,9 +317,7 @@ async function fetchRssAccountPosts(
     const rawLink = block.match(/<link>([^<]+)<\/link>/i)?.[1]?.trim() || '';
     const rawDate = block.match(/<pubDate>([^<]+)<\/pubDate>/i)?.[1]?.trim() || '';
     const rawDesc =
-      block.match(/<description>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/description>/i)?.[1] ||
-      block.match(/<content:encoded>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/content:encoded>/i)?.[1] ||
-      '';
+      block.match(/<description>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/description>/i)?.[1] || '';
     const mediaThumb =
       block.match(/<media:content[^>]+url=["']([^"']+)["']/i)?.[1] ||
       block.match(/<enclosure[^>]+url=["']([^"']+)["']/i)?.[1] ||
@@ -187,19 +326,15 @@ async function fetchRssAccountPosts(
 
     const title = decodeHtml(rawTitle);
     if (!title) continue;
-
-    const cleanDesc = decodeHtml(rawDesc);
-    const description = cleanDesc
-      ? `${cleanDesc.slice(0, 260)}${cleanDesc.length > 260 ? '…' : ''}\n\n${hashtags}`
-      : `${title}\n\n${hashtags}`;
+    const cleanDesc = decodeHtml(rawDesc) || title;
 
     const parsedDate = rawDate ? new Date(rawDate) : new Date();
-    const isoDate = isNaN(parsedDate.getTime()) ? syncedAt : parsedDate.toISOString();
+    const isoDate = Number.isNaN(parsedDate.getTime()) ? syncedAt : parsedDate.toISOString();
 
     items.push({
       id: `ig-rss-${username.replace(/[^a-zA-Z0-9]/g, '-')}-${items.length}-${parsedDate.getTime() || Date.now()}`,
       title,
-      description,
+      description: formatEditorialCaption(cleanDesc, hashtags),
       link: rawLink || meta?.defaultLink || `https://www.instagram.com/${username}`,
       originUrl: rawLink || meta?.defaultLink,
       originSyncedAt: syncedAt,
@@ -209,98 +344,304 @@ async function fetchRssAccountPosts(
       sourceId: `instagram-${username.replace(/[^a-zA-Z0-9]/g, '-')}`,
       sourceName: meta?.sourceName || username,
       sourceType: 'instagram',
-      sourceScope: 'provincial',
+      sourceScope: meta?.scope || 'provincial',
       sourceCategory: meta?.category || 'comunidad',
       username,
+      socialPlatform: meta?.platform || 'instagram',
     });
   }
 
   return items;
 }
 
-async function getArticlesFromFile(requestUrl?: string): Promise<{ articles: Article[]; rawData: any }> {
-  const data = (await readPublicJson('data/instagram_articles.json', requestUrl)) ?? { articles: [] };
-  const articlesList: Article[] = Array.isArray(data) ? data : (data.articles || []);
-  return { articles: articlesList, rawData: data };
-}
+// 3. YouTube Atom RSS Feed (oficial y público: videos + thumbnails HD i.ytimg.com)
+async function fetchYouTubeChannelPosts(
+  channelId: string,
+  username: string,
+  hashtags: string,
+  limit = 4
+): Promise<Article[]> {
+  const rawXml = await fetchTextWithTimeout(`https://www.youtube.com/feeds/videos.xml?channel_id=${channelId}`, 4000);
+  if (!rawXml) return [];
+  const xml = rawXml.slice(0, 26000);
 
-async function syncInstagramSourcesFromOrigin(force = false, requestUrl?: string): Promise<{ articles: Article[]; liveCount: number }> {
-  const now = Date.now();
-  const { articles: staticFallback, rawData } = await getArticlesFromFile(requestUrl);
+  const meta = ACCOUNT_METADATA[username];
+  const syncedAt = new Date().toISOString();
+  const items: Article[] = [];
+  const entries = xml.matchAll(/<entry>([\s\S]*?)<\/entry>/gi);
 
-  if (!force && cachedLiveSocialArticles.length > 0 && now - lastOriginIgSyncMs < IG_ORIGIN_SYNC_COOLDOWN_MS) {
-    return {
-      articles: mergeSocialLists(publishedInMemoryPosts, cachedLiveSocialArticles, staticFallback),
-      liveCount: cachedLiveSocialArticles.length,
-    };
+  for (const m of entries) {
+    if (items.length >= limit) break;
+    const block = m[1];
+    const videoId = block.match(/<yt:videoId>([^<]+)<\/yt:videoId>/i)?.[1]?.trim() || '';
+    const title = decodeHtml(block.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || '');
+    const pubDate = block.match(/<published>([^<]+)<\/published>/i)?.[1]?.trim() || syncedAt;
+    const rawDesc = block.match(/<media:description>([\s\S]*?)<\/media:description>/i)?.[1] || '';
+    const cleanDesc = decodeHtml(rawDesc) || title;
+
+    if (!title || !videoId) continue;
+
+    const link = `https://www.youtube.com/watch?v=${videoId}`;
+    const thumbnail = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+
+    items.push({
+      id: `ig-yt-${username.replace(/[^a-zA-Z0-9]/g, '-')}-${videoId}`,
+      title,
+      description: formatEditorialCaption(cleanDesc, hashtags),
+      link,
+      originUrl: link,
+      originSyncedAt: syncedAt,
+      thumbnail,
+      avatarUrl: meta?.avatarUrl,
+      pubDate,
+      sourceId: `instagram-yt-${username.replace(/[^a-zA-Z0-9]/g, '-')}`,
+      sourceName: meta?.sourceName || username,
+      sourceType: 'instagram',
+      sourceScope: meta?.scope || 'provincial',
+      sourceCategory: meta?.category || 'noticias',
+      username,
+      socialPlatform: 'youtube',
+    });
   }
 
-  lastOriginIgSyncMs = now;
+  return items;
+}
 
-  try {
-    const wpFields = 'id,date_gmt,link,title,excerpt,jetpack_featured_media_url,yoast_head_json.og_image';
-    const fetchJobs: Promise<Article[]>[] = [
-      // Cuentas públicas oficiales en vivo con payload mínimo (_fields ~4 KB por fuente)
+// 4. Telegram Public Web Channel (t.me/s/{handle} -> lee los mensajes más recientes al final del HTML)
+async function fetchTelegramChannelPosts(
+  channelHandle: string,
+  hashtags: string,
+  limit = 4
+): Promise<Article[]> {
+  const rawHtml = await fetchTextWithTimeout(`https://t.me/s/${channelHandle}`, 4000);
+  if (!rawHtml) return [];
+  // Los mensajes más recientes están al final del documento
+  const tail = rawHtml.length > 48000 ? rawHtml.slice(-48000) : rawHtml;
+
+  const meta = ACCOUNT_METADATA[channelHandle];
+  const syncedAt = new Date().toISOString();
+  const blocks = tail.split('tgme_widget_message_wrap').slice(1).reverse();
+  const items: Article[] = [];
+
+  for (const blk of blocks) {
+    if (items.length >= limit) break;
+    const textMatch = blk.match(/tgme_widget_message_text[^>]*>([\s\S]*?)<\/div>/i);
+    if (!textMatch) continue;
+    const text = decodeHtml(textMatch[1]);
+    if (!text || text.length < 18) continue;
+
+    const linkMatch = blk.match(/href="(https:\/\/t\.me\/[^"]+)"[^>]*class="tgme_widget_message_date"/i)
+      || blk.match(/class="tgme_widget_message_date"[^>]*href="(https:\/\/t\.me\/[^"]+)"/i);
+    const dateMatch = blk.match(/datetime="([^"]+)"/i);
+    const imgMatch = blk.match(/background-image:url\('([^']+)'\)/i);
+
+    const firstLine = text.split('\n')[0].trim();
+    const title = firstLine.length > 115 ? `${firstLine.slice(0, 115).replace(/\s+\S*$/, '')}…` : firstLine;
+    const postLink = linkMatch?.[1] || meta?.defaultLink || `https://t.me/s/${channelHandle}`;
+    const pubDate = dateMatch?.[1] || syncedAt;
+
+    items.push({
+      id: `ig-tg-${channelHandle}-${postLink.split('/').pop() || items.length}`,
+      title,
+      description: formatEditorialCaption(text, hashtags, 250),
+      link: postLink,
+      originUrl: postLink,
+      originSyncedAt: syncedAt,
+      thumbnail: imgMatch?.[1],
+      avatarUrl: meta?.avatarUrl,
+      pubDate,
+      sourceId: `instagram-tg-${channelHandle}`,
+      sourceName: meta?.sourceName || `@${channelHandle}`,
+      sourceType: 'instagram',
+      sourceScope: meta?.scope || 'nacional',
+      sourceCategory: meta?.category || 'noticias',
+      username: channelHandle,
+      socialPlatform: 'telegram',
+    });
+  }
+
+  return items;
+}
+
+// 5. Bluesky Public API (public.api.bsky.app — 100% abierta y liviana ~5 KB)
+async function fetchBlueskyAccountPosts(
+  actorHandle: string,
+  hashtags: string,
+  limit = 4
+): Promise<Article[]> {
+  const url = `https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=${encodeURIComponent(actorHandle)}&limit=${limit + 2}`;
+  const json = await fetchJsonWithTimeout(url, 4000);
+  const feed: any[] = Array.isArray(json?.feed) ? json.feed : [];
+  if (feed.length === 0) return [];
+
+  const meta = ACCOUNT_METADATA[actorHandle];
+  const syncedAt = new Date().toISOString();
+  const items: Article[] = [];
+
+  for (const entry of feed) {
+    if (items.length >= limit) break;
+    const post = entry?.post;
+    const record = post?.record;
+    if (!post || !record) continue;
+
+    const embedExternal = post?.embed?.external || post?.embed?.media?.external;
+    const rawText = String(record.text || '').trim();
+    const extTitle = String(embedExternal?.title || '').trim();
+    const extDesc = String(embedExternal?.description || '').trim();
+    const combinedText = rawText || extDesc || extTitle;
+    if (!combinedText) continue;
+
+    const firstSentence = (extTitle || rawText.split('\n')[0] || combinedText).trim();
+    const title = firstSentence.length > 120 ? `${firstSentence.slice(0, 120).replace(/\s+\S*$/, '')}…` : firstSentence;
+
+    const rkey = String(post.uri || '').split('/').pop() || String(items.length);
+    const link = embedExternal?.uri || `https://bsky.app/profile/${actorHandle}/post/${rkey}`;
+    const thumb =
+      post?.embed?.images?.[0]?.thumb ||
+      post?.embed?.media?.images?.[0]?.thumb ||
+      embedExternal?.thumb ||
+      undefined;
+
+    items.push({
+      id: `ig-bsky-${actorHandle.replace(/[^a-zA-Z0-9]/g, '-')}-${rkey}`,
+      title,
+      description: formatEditorialCaption(combinedText, hashtags, 240),
+      link,
+      originUrl: link,
+      originSyncedAt: syncedAt,
+      thumbnail: thumb,
+      avatarUrl: post?.author?.avatar || meta?.avatarUrl,
+      pubDate: record.createdAt || syncedAt,
+      sourceId: `instagram-bsky-${actorHandle.replace(/[^a-zA-Z0-9]/g, '-')}`,
+      sourceName: meta?.sourceName || post?.author?.displayName || actorHandle,
+      sourceType: 'instagram',
+      sourceScope: meta?.scope || 'provincial',
+      sourceCategory: meta?.category || 'noticias',
+      username: actorHandle,
+      socialPlatform: 'bluesky',
+    });
+  }
+
+  return items;
+}
+
+async function getStaticInstagramFallback(requestUrl?: string): Promise<{ articles: Article[]; rawData: any }> {
+  const data = (await readPublicJson('data/instagram_articles.json', requestUrl)) ?? { articles: [] };
+  const list: Article[] = (Array.isArray(data) ? data : data.articles || []).map((a: Article) => ({
+    ...a,
+    socialPlatform: a.socialPlatform || 'instagram',
+  }));
+  return { articles: list, rawData: data };
+}
+
+async function syncPlatform(
+  platform: SocialPlatform,
+  force: boolean,
+  requestUrl?: string
+): Promise<Article[]> {
+  const now = Date.now();
+  const cached = platformCache.get(platform);
+  if (!force && cached && now - cached.ts < PLATFORM_COOLDOWN_MS) {
+    return cached.articles;
+  }
+
+  const wpFields = 'id,date_gmt,link,title,excerpt,jetpack_featured_media_url,yoast_head_json.og_image';
+  let jobs: Promise<Article[]>[] = [];
+
+  if (platform === 'instagram') {
+    jobs = [
       fetchWordPressAccountPosts(
-        `https://www.tierradelfuego.gob.ar/wp-json/wp/v2/posts?per_page=5&_fields=${wpFields}`,
+        `https://www.tierradelfuego.gob.ar/wp-json/wp/v2/posts?per_page=4&_fields=${wpFields}`,
         'findelmundo.gob.ar',
-        '#GobiernoTDF #TierraDelFuego #FinDelMundo'
+        '#GobiernoTDF #TierraDelFuego #FinDelMundo',
+        4
       ),
       fetchWordPressAccountPosts(
-        `https://www.justierradelfuego.gov.ar/wp-json/wp/v2/posts?per_page=5&_fields=${wpFields}`,
+        `https://www.justierradelfuego.gov.ar/wp-json/wp/v2/posts?per_page=4&_fields=${wpFields}`,
         'justiciatdf',
-        '#PoderJudicialTDF #JusticiaTDF #TierraDelFuego'
+        '#PoderJudicialTDF #JusticiaTDF #TierraDelFuego',
+        4
       ),
       fetchRssAccountPosts(
         'https://eltolhuinense.com.ar/feed/',
         'sumemostolhuin',
         '#Tolhuin #SumemosTolhuin #TierraDelFuego',
-        5
+        4
       ),
     ];
-
-    // Soporte opcional para puentes RSS personalizados por cuenta (env INSTAGRAM_RSS_FEEDS='{"la_gentetv":"https://..."}')
-    if (process.env.INSTAGRAM_RSS_FEEDS) {
-      try {
-        const customMap = JSON.parse(process.env.INSTAGRAM_RSS_FEEDS) as Record<string, string>;
-        for (const [uname, rssUrl] of Object.entries(customMap)) {
-          if (typeof rssUrl === 'string' && rssUrl.startsWith('http')) {
-            fetchJobs.push(fetchRssAccountPosts(rssUrl, uname.replace(/^@/, ''), `#${uname.replace(/[^a-zA-Z0-9]/g, '')} #TierraDelFuego`, 8));
-          }
-        }
-      } catch {
-        // Ignorar JSON inválido en env
-      }
-    }
-
-    const settled = await Promise.allSettled(fetchJobs);
-    const freshPosts: Article[] = [];
-
-    for (const res of settled) {
-      if (res.status === 'fulfilled' && Array.isArray(res.value)) {
-        freshPosts.push(...res.value);
-      }
-    }
-
-    if (freshPosts.length > 0) {
-      cachedLiveSocialArticles = freshPosts;
-      const merged = mergeSocialLists(publishedInMemoryPosts, freshPosts, staticFallback);
-
-      const updatedData = Array.isArray(rawData)
-        ? merged
-        : { ...rawData, lastUpdated: new Date().toISOString(), articles: merged };
-      await tryWritePublicJson('data/instagram_articles.json', updatedData);
-
-      return { articles: merged, liveCount: freshPosts.length };
-    }
-  } catch (e) {
-    console.warn('Origin Instagram/Social sync warning:', e);
+  } else if (platform === 'youtube') {
+    jobs = [
+      fetchYouTubeChannelPosts('UCCFKUBNqgjkHGYgfviH_Czw', 'TVPublicaFueguina', '#TVPublicaFueguina #TierraDelFuego #YouTube', 4),
+      fetchYouTubeChannelPosts('UCAndrmynDfyUjGjzEHOIsaA', 'info3noticias', '#Info3Noticias #Ushuaia #TDF', 4),
+      fetchYouTubeChannelPosts('UCbQl8ohwCeXEVdxisUkSAlg', 'GobiernodeTierradelFuego', '#GobiernoTDF #TierraDelFuego #YouTube', 3),
+      fetchYouTubeChannelPosts('UCj6PcyLvpnIRT_2W_mwa9Aw', 'todonoticias_yt', '#TN #Argentina #Noticias', 3),
+      fetchYouTubeChannelPosts('UCba3hpU7EFBSk817y9qZkiA', 'lanacion_yt', '#LaNacion #Argentina #Video', 3),
+    ];
+  } else if (platform === 'telegram') {
+    jobs = [
+      fetchTelegramChannelPosts('todonoticias', '#TN #Telegram #UltimoMomento', 5),
+      fetchTelegramChannelPosts('clarincom', '#Clarin #Telegram #Argentina', 4),
+      fetchTelegramChannelPosts('telefenoticias', '#TelefeNoticias #Telegram #Argentina', 4),
+    ];
+  } else if (platform === 'bluesky') {
+    jobs = [
+      fetchBlueskyAccountPosts('turismotdf.bsky.social', '#TurismoTDF #FinDelMundo #Bluesky', 4),
+      fetchBlueskyAccountPosts('chequeado.com.web.brid.gy', '#Chequeado #Verificacion #Argentina', 4),
+    ];
+  } else if (platform === 'oficiales') {
+    jobs = [
+      fetchWordPressAccountPosts(
+        `https://www.airelibre.com.ar/wp-json/wp/v2/posts?per_page=4&_fields=${wpFields}`,
+        'airelibrefm',
+        '#AireLibreFM #RioGrande #TierraDelFuego',
+        4
+      ),
+      fetchWordPressAccountPosts(
+        `https://www.resumenpolicial.com.ar/wp-json/wp/v2/posts?per_page=4&_fields=${wpFields}`,
+        'resumenpolicialtdf',
+        '#ResumenPolicial #PolicialesTDF #TierraDelFuego',
+        4
+      ),
+      fetchWordPressAccountPosts(
+        `https://www.untdf.edu.ar/wp-json/wp/v2/posts?per_page=4&_fields=${wpFields}`,
+        'untdf_oficial',
+        '#UNTDF #UniversidadTDF #Educacion',
+        4
+      ),
+      fetchWordPressAccountPosts(
+        `https://tolhuin.gob.ar/wp-json/wp/v2/posts?per_page=4&_fields=${wpFields}`,
+        'municipiodetolhuin',
+        '#Tolhuin #MunicipioTolhuin #TierraDelFuego',
+        3
+      ),
+    ];
   }
 
-  return {
-    articles: mergeSocialLists(publishedInMemoryPosts, cachedLiveSocialArticles, staticFallback),
-    liveCount: cachedLiveSocialArticles.length,
-  };
+  const settled = await Promise.allSettled(jobs);
+  const fresh: Article[] = [];
+  for (const r of settled) {
+    if (r.status === 'fulfilled' && Array.isArray(r.value)) {
+      fresh.push(...r.value);
+    }
+  }
+
+  let combined = fresh;
+  if (platform === 'instagram') {
+    const { articles: staticFallback } = await getStaticInstagramFallback(requestUrl);
+    combined = mergeSocialLists(
+      publishedInMemoryPosts.filter((p) => (p.socialPlatform || 'instagram') === 'instagram'),
+      fresh,
+      staticFallback
+    );
+  } else {
+    combined = mergeSocialLists(
+      publishedInMemoryPosts.filter((p) => p.socialPlatform === platform),
+      fresh
+    );
+  }
+
+  platformCache.set(platform, { ts: now, articles: combined });
+  return combined;
 }
 
 function mergeSocialLists(...lists: Article[][]): Article[] {
@@ -322,26 +663,50 @@ function mergeSocialLists(...lists: Article[][]): Article[] {
   return merged.sort((a, b) => new Date(b.pubDate).getTime() - new Date(a.pubDate).getTime());
 }
 
-// GET /api/instagram - Sincroniza desde fuentes oficiales en vivo y retorna las publicaciones más recientes
+const VALID_PLATFORMS: SocialPlatform[] = ['instagram', 'youtube', 'telegram', 'bluesky', 'oficiales'];
+
+// GET /api/instagram?platform=instagram|youtube|telegram|bluesky|oficiales
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const force = searchParams.get('force') === '1' || searchParams.get('force') === 'true';
+    const platformParam = searchParams.get('platform') as SocialPlatform | null;
 
-    const { articles, liveCount } = await syncInstagramSourcesFromOrigin(force, request.url);
-    const instagramArticles = articles
-      .filter(a => a.sourceType === 'instagram' || a.sourceId?.startsWith('instagram-') || a.id?.startsWith('ig-'))
-      .sort((a, b) => new Date(b.pubDate).getTime() - new Date(a.pubDate).getTime());
+    if (platformParam && VALID_PLATFORMS.includes(platformParam)) {
+      const articles = await syncPlatform(platformParam, force, request.url);
+      const response = NextResponse.json({
+        success: true,
+        platform: platformParam,
+        articles,
+        total: articles.length,
+        lastUpdated: new Date().toISOString(),
+      });
+      response.headers.set('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=180');
+      return response;
+    }
 
-    return NextResponse.json({
+    // Llamada por defecto sin ?platform= (para Home/Dashboard): devuelve Instagram + YouTube en vivo + lo ya cacheado del resto (< 3 ms CPU)
+    const [igArticles, ytArticles] = await Promise.all([
+      syncPlatform('instagram', force, request.url),
+      syncPlatform('youtube', force, request.url),
+    ]);
+    const otherCached: Article[] = [];
+    for (const p of ['telegram', 'bluesky', 'oficiales'] as SocialPlatform[]) {
+      const entry = platformCache.get(p);
+      if (entry?.articles) otherCached.push(...entry.articles);
+    }
+
+    const merged = mergeSocialLists(publishedInMemoryPosts, igArticles, ytArticles, otherCached);
+    const response = NextResponse.json({
       success: true,
-      articles: instagramArticles,
-      total: instagramArticles.length,
-      liveSyncedCount: liveCount,
-      lastUpdated: new Date().toISOString()
+      articles: merged,
+      total: merged.length,
+      lastUpdated: new Date().toISOString(),
     });
+    response.headers.set('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=180');
+    return response;
   } catch (error: any) {
-    console.error('Error fetching instagram articles:', error);
+    console.error('Error fetching multi-platform social articles:', error);
     return NextResponse.json(
       { success: false, error: 'No se pudieron cargar las publicaciones de redes y cuentas públicas' },
       { status: 500 }
@@ -349,11 +714,11 @@ export async function GET(request: Request) {
   }
 }
 
-// POST /api/instagram - Permite publicar/ingestar un nuevo post al instante (actualiza memoria del Worker y caché local)
+// POST /api/instagram - Publicar/sincronizar un nuevo post al instante en cualquier plataforma
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { username, title, description, thumbnail, link, pubDate } = body;
+    const { username, title, description, thumbnail, link, pubDate, socialPlatform } = body;
 
     if (!username || !title) {
       return NextResponse.json(
@@ -365,10 +730,16 @@ export async function POST(request: Request) {
     const cleanUsername = username.replace(/^@/, '').trim();
     const meta = ACCOUNT_METADATA[cleanUsername] || {
       sourceName: cleanUsername,
-      avatarUrl: `https://unavatar.io/instagram/${cleanUsername}`,
+      avatarUrl: undefined,
       category: 'noticias',
-      defaultLink: `https://www.instagram.com/${cleanUsername}`
+      defaultLink: `https://www.instagram.com/${cleanUsername}`,
+      platform: (VALID_PLATFORMS.includes(socialPlatform) ? socialPlatform : 'instagram') as SocialPlatform,
+      scope: 'provincial' as const,
     };
+
+    const resolvedPlatform: SocialPlatform = VALID_PLATFORMS.includes(socialPlatform)
+      ? socialPlatform
+      : meta.platform;
 
     const newArticle: Article = {
       id: `ig-${cleanUsername}-${Date.now()}`,
@@ -383,19 +754,22 @@ export async function POST(request: Request) {
       sourceId: `instagram-${cleanUsername.replace(/[^a-zA-Z0-9]/g, '-')}`,
       sourceName: meta.sourceName,
       sourceType: 'instagram',
-      sourceScope: 'provincial',
+      sourceScope: meta.scope,
       sourceCategory: meta.category,
-      username: cleanUsername
+      username: cleanUsername,
+      socialPlatform: resolvedPlatform,
     };
 
-    // Mantener en memoria activa del Worker para visibilidad inmediata entre solicitudes
     publishedInMemoryPosts.unshift(newArticle);
-    if (publishedInMemoryPosts.length > 50) {
-      publishedInMemoryPosts.length = 50;
+    if (publishedInMemoryPosts.length > 60) {
+      publishedInMemoryPosts.length = 60;
     }
 
-    const { articles, rawData } = await getArticlesFromFile(request.url);
-    const updatedArticles = mergeSocialLists([newArticle], publishedInMemoryPosts, cachedLiveSocialArticles, articles);
+    // Invalidate that platform's cache so next GET includes it immediately
+    platformCache.delete(resolvedPlatform);
+
+    const { articles: staticFallback, rawData } = await getStaticInstagramFallback(request.url);
+    const updatedArticles = mergeSocialLists([newArticle], publishedInMemoryPosts, staticFallback);
 
     const updatedData = Array.isArray(rawData)
       ? updatedArticles
@@ -408,12 +782,12 @@ export async function POST(request: Request) {
       message: `Nuevo post de @${cleanUsername} publicado y sincronizado automáticamente`,
       article: newArticle,
       articles: updatedArticles,
-      total: updatedArticles.length
+      total: updatedArticles.length,
     });
   } catch (error: any) {
-    console.error('Error adding instagram post:', error);
+    console.error('Error adding social post:', error);
     return NextResponse.json(
-      { success: false, error: 'Error al sincronizar el post de Instagram' },
+      { success: false, error: 'Error al sincronizar la publicación' },
       { status: 500 }
     );
   }

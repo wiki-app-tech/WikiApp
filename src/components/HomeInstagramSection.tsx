@@ -13,7 +13,7 @@ import {
   X,
   ArrowRight
 } from 'lucide-react';
-import type { Article } from '@/types';
+import type { Article, SocialPlatform } from '@/types';
 import {
   formatRelativeAge,
   shareArticleToWhatsApp,
@@ -21,6 +21,15 @@ import {
   shareArticleToInstagram
 } from '@/utils/shareArticle';
 import { formatIssuedDateTime } from './TdfThreeTierFeed';
+import { PlatformBadgeIcon, resolveArticlePlatform } from './InstagramFeed';
+
+const HOME_PLATFORM_LABELS: Record<SocialPlatform, { label: string; badgeClass: string }> = {
+  instagram: { label: 'Instagram', badgeClass: 'bg-rose-600/90 text-white' },
+  youtube: { label: 'YouTube', badgeClass: 'bg-red-600/90 text-white' },
+  telegram: { label: 'Telegram', badgeClass: 'bg-sky-600/90 text-white' },
+  bluesky: { label: 'Bluesky', badgeClass: 'bg-blue-600/90 text-white' },
+  oficiales: { label: 'Oficial TDF', badgeClass: 'bg-[#0f4c81]/95 text-white' },
+};
 
 export const InstagramIcon = ({ className = 'w-5 h-5' }: { className?: string }) => (
   <svg
@@ -82,25 +91,42 @@ export default function HomeInstagramSection({
     async (silent = true, force = false) => {
       if (!silent) setIsRefreshing(true);
       try {
-        const res = await fetch(force ? '/api/instagram?force=1' : '/api/instagram', {
-          cache: 'no-store',
-        });
-        if (!res.ok) throw new Error('Network error');
-        const data = await res.json();
-        if (data.success && Array.isArray(data.articles) && data.articles.length > 0) {
+        const qs = force ? '&force=1' : '';
+        const collected = new Map<string, Article>();
+        await Promise.all(
+          (['instagram', 'youtube', 'telegram', 'oficiales'] as SocialPlatform[]).map(async (plat) => {
+            try {
+              const res = await fetch(`/api/instagram?platform=${plat}${qs}`, { cache: 'no-store' });
+              if (!res.ok) return;
+              const data = await res.json();
+              if (data.success && Array.isArray(data.articles)) {
+                (data.articles as Article[]).forEach((art) => {
+                  collected.set(art.id, { ...art, socialPlatform: art.socialPlatform || plat });
+                });
+              }
+            } catch {
+              // ignore individual platform error
+            }
+          })
+        );
+        const freshList = Array.from(collected.values()).sort(
+          (a, b) => new Date(b.pubDate).getTime() - new Date(a.pubDate).getTime()
+        );
+        if (freshList.length > 0) {
           setLiveArticles((prev) => {
             const prevIgIds = new Set(
               prev
                 .filter(
                   (a) =>
+                    Boolean(a.socialPlatform) ||
                     a.sourceType === 'instagram' ||
                     a.sourceId?.startsWith('instagram-') ||
                     a.id?.startsWith('ig-')
                 )
                 .map((a) => a.id)
             );
-            const hasNew = data.articles.some((a: Article) => !prevIgIds.has(a.id));
-            if (hasNew && silent) {
+            const hasNew = freshList.some((a: Article) => !prevIgIds.has(a.id));
+            if (hasNew && silent && prevIgIds.size > 0) {
               setLiveToast('Nueva publicación sincronizada automáticamente');
               setTimeout(() => setLiveToast(null), 3200);
             } else if (!silent) {
@@ -109,14 +135,15 @@ export default function HomeInstagramSection({
             }
             const nonIg = prev.filter(
               (a) =>
+                !a.socialPlatform &&
                 a.sourceType !== 'instagram' &&
                 !a.sourceId?.startsWith('instagram-') &&
                 !a.id?.startsWith('ig-')
             );
-            return [...data.articles, ...nonIg];
+            return [...freshList, ...nonIg];
           });
           if (onArticlesSynced) {
-            onArticlesSynced(data.articles);
+            onArticlesSynced(freshList);
           }
         }
       } catch (err) {
@@ -240,7 +267,7 @@ export default function HomeInstagramSection({
               </span>
             </div>
             <p className="text-xs text-text-secondary">
-              Últimas publicaciones oficiales de Tierra del Fuego sincronizadas automáticamente.
+              Instagram · YouTube · Telegram · Bluesky · Cuentas Oficiales de Tierra del Fuego en vivo.
             </p>
           </div>
         </div>
@@ -305,7 +332,9 @@ export default function HomeInstagramSection({
       {/* GRILLA VERTICAL ESTILO INOREADER (SIN SLIDER HORIZONTAL) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
         {filteredArticles.slice(0, 12).map((art) => {
-          const username = art.username || art.sourceId?.replace('instagram-', '') || 'instagram';
+          const platform = resolveArticlePlatform(art);
+          const pMeta = HOME_PLATFORM_LABELS[platform];
+          const username = art.username || art.sourceId?.replace(/^instagram-(?:yt-|tg-|bsky-)?/, '') || 'instagram';
           const postUrl = art.link || `https://www.instagram.com/${username}`;
           const hasValidImage = Boolean(art.thumbnail) && !failedImages.has(art.id);
           const relativeAge = formatRelativeAge(art.pubDate, nowMs);
@@ -335,10 +364,24 @@ export default function HomeInstagramSection({
                       }}
                       className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-500"
                     />
+                    <span
+                      className={`absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider shadow-xs ${pMeta.badgeClass}`}
+                    >
+                      <PlatformBadgeIcon platform={platform} className="w-2.5 h-2.5" />
+                      <span>{pMeta.label}</span>
+                    </span>
                   </div>
                 )}
 
                 <div className="p-3.5 flex flex-col flex-1 gap-1.5">
+                  {!hasValidImage && (
+                    <span
+                      className={`self-start inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${pMeta.badgeClass}`}
+                    >
+                      <PlatformBadgeIcon platform={platform} className="w-2.5 h-2.5" />
+                      <span>{pMeta.label}</span>
+                    </span>
+                  )}
                   <h3 className="text-[13px] font-bold text-text-primary group-hover:text-[#0f4c81] dark:group-hover:text-sky-400 leading-snug line-clamp-3 transition-colors">
                     {art.title}
                   </h3>
