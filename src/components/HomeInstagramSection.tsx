@@ -11,7 +11,8 @@ import {
   MessageCircle,
   Send,
   X,
-  ArrowRight
+  ArrowRight,
+  Share2
 } from 'lucide-react';
 import type { Article, SocialPlatform } from '@/types';
 import {
@@ -251,9 +252,9 @@ export default function HomeInstagramSection({
       {/* HEADER */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border-subtle">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-amber-500 via-rose-500 to-purple-600 p-[2px] shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-[#0f4c81] via-indigo-500 to-sky-500 p-[2px] shrink-0">
             <div className="w-full h-full bg-surface-elevated rounded-[10px] flex items-center justify-center">
-              <InstagramIcon className="w-5 h-5 text-rose-500" />
+              <Share2 className="w-5 h-5 text-indigo-600" />
             </div>
           </div>
           <div>

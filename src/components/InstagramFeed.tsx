@@ -17,7 +17,8 @@ import {
   Radio,
   Play,
   Globe,
-  Landmark
+  Landmark,
+  Share2
 } from 'lucide-react';
 import type { Article, FeedSource, SocialPlatform } from '@/types';
 import {
@@ -463,9 +464,9 @@ export default function InstagramFeed({
       {/* 1. HEADER PRINCIPAL */}
       <header className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 bg-surface-elevated border border-border-subtle rounded-2xl p-4 sm:p-5 shadow-xs">
         <div className="flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-amber-500 via-rose-500 to-purple-600 p-[2px] shadow-md shrink-0">
+          <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-[#0f4c81] via-indigo-500 to-sky-500 p-[2px] shadow-md shrink-0">
             <div className="w-full h-full bg-surface-elevated rounded-[14px] flex items-center justify-center">
-              <InstagramIcon className="w-5 h-5 text-rose-500" />
+              <Share2 className="w-5 h-5 text-indigo-600" />
             </div>
           </div>
           <div>
@@ -629,7 +630,7 @@ export default function InstagramFeed({
       {/* 3. GRILLA SCROLL DE PRINCIPIO A FIN CON EL MISMO SISTEMA DE TARJETAS */}
       {filteredArticles.length === 0 ? (
         <div className="w-full min-h-[280px] flex flex-col items-center justify-center p-8 bg-surface-elevated rounded-2xl border border-dashed border-border-subtle text-center">
-          <InstagramIcon className="w-10 h-10 text-text-tertiary mb-3 opacity-60" />
+          <Share2 className="w-10 h-10 text-text-tertiary mb-3 opacity-60" />
           <h3 className="text-sm font-bold text-text-primary">No se encontraron publicaciones</h3>
           <p className="text-xs text-text-secondary max-w-sm mt-1">
             Probá cambiar la plataforma o cuenta seleccionada, o limpiar el buscador.
@@ -993,9 +994,9 @@ export default function InstagramFeed({
             >
               <div className="flex items-center justify-between border-b border-border-subtle pb-4">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-amber-500 via-rose-500 to-purple-600 p-[2px] shadow-sm">
+                  <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-[#0f4c81] via-indigo-500 to-sky-500 p-[2px] shadow-sm">
                     <div className="w-full h-full bg-surface-elevated rounded-[14px] flex items-center justify-center">
-                      <InstagramIcon className="w-5 h-5 text-rose-500" />
+                      <Share2 className="w-5 h-5 text-indigo-600" />
                     </div>
                   </div>
                   <div>

@@ -888,7 +888,7 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
           {[
             { id: 'home', icon: LayoutDashboard, label: 'Información al día', sub: 'Inicio TDF' },
             { id: 'explore', icon: Compass, label: 'Directorio de Medios', sub: 'Fuentes' },
-            { id: 'instagram', icon: InstagramIcon, label: 'Redes Sociales', sub: 'Cuentas TDF' },
+            { id: 'instagram', icon: Share2, label: 'Redes Sociales', sub: 'Multiplataforma' },
             { id: 'boletines', icon: Newspaper, label: 'Digesto y Boletines', sub: 'Oficial' },
             { id: 'weather', icon: Cloud, label: 'Clima y Alertas', sub: 'Meteorología' },
             { id: 'guia', icon: Map, label: 'Guía Fueguina', sub: 'Senderos y Servicios' },
@@ -969,10 +969,10 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                         {/* BOTÓN ACCESO DIRECTO A REDES SOCIALES */}
                         <button
                           onClick={() => setActiveTab('instagram')}
-                          className="flex items-center gap-2 px-3.5 py-2 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer border bg-gradient-to-r from-amber-500/10 via-rose-500/10 to-purple-600/10 text-rose-600 dark:text-rose-400 border-rose-500/25 hover:from-rose-500 hover:to-purple-600 hover:text-white dark:hover:text-white hover:border-transparent shadow-sm shrink-0 group"
-                          title="Explorar Redes Sociales de Tierra del Fuego"
+                          className="flex items-center gap-2 px-3.5 py-2 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer border bg-indigo-500/10 text-indigo-700 dark:text-indigo-400 border-indigo-500/25 hover:bg-indigo-600 hover:text-white dark:hover:bg-indigo-600 dark:hover:text-white hover:border-indigo-600 shadow-sm shrink-0 group"
+                          title="Explorar Redes Sociales y Cuentas Públicas"
                         >
-                          <InstagramIcon className="w-4 h-4 text-rose-500 group-hover:text-white transition-colors" />
+                          <Share2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400 group-hover:text-white transition-colors" />
                           <span className="hidden sm:inline">Redes</span>
                         </button>
 
@@ -1873,7 +1873,7 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
 
               <div className="grid grid-cols-2 gap-3 pt-1">
                 {[
-                  { id: 'instagram', icon: InstagramIcon, title: 'Redes Sociales', desc: 'Instagram & Cuentas Oficiales', color: 'text-rose-500 bg-rose-500/10' },
+                  { id: 'instagram', icon: Share2, title: 'Redes Sociales', desc: 'Cuentas & Multiplataforma', color: 'text-indigo-600 bg-indigo-500/10' },
                   { id: 'guia', icon: Map, title: 'Guía Fueguina', desc: 'Senderos & Turismo', color: 'text-emerald-500 bg-emerald-500/10' },
                   { id: 'boletines', icon: Newspaper, title: 'Digesto & Boletines', desc: 'Leyes y Decretos', color: 'text-blue-500 bg-blue-500/10' },
                   { id: 'security', icon: ShieldCheck, title: 'Seguridad', desc: 'Ruta 3 & Auditoría', color: 'text-red-500 bg-red-500/10' },
