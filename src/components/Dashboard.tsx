@@ -887,7 +887,7 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
         <nav className="flex-1 w-full space-y-1 overflow-y-auto scrollbar-hide py-2 px-2">
           {[
             { id: 'home', icon: LayoutDashboard, label: 'Información al día', sub: 'Inicio TDF' },
-            { id: 'explore', icon: Compass, label: 'Directorio de Medios', sub: 'Fuentes' },
+            { id: 'explore', icon: Newspaper, label: 'Fuentes de Noticias', sub: 'Medios' },
             { id: 'instagram', icon: Share2, label: 'Redes Sociales', sub: 'Multiplataforma' },
             { id: 'boletines', icon: Newspaper, label: 'Digesto y Boletines', sub: 'Oficial' },
             { id: 'weather', icon: Cloud, label: 'Clima y Alertas', sub: 'Meteorología' },
@@ -1779,7 +1779,7 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
         <nav className="bg-white/95 dark:bg-[#0c0c0c]/95 backdrop-blur-3xl border border-slate-200 dark:border-white/10 shadow-premium rounded-2xl h-[58px] flex items-center justify-around px-1 overflow-hidden">
             {[
               { id: 'home', icon: LayoutDashboard, label: 'Inicio' },
-              { id: 'explore', icon: Compass, label: 'Feeds' },
+              { id: 'explore', icon: Newspaper, label: 'Noticias' },
               { id: 'weather', icon: Cloud, label: 'Clima' },
               { id: 'radio', icon: Radio, label: 'Radio' },
             ].map((item) => {
