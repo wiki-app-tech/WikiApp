@@ -488,7 +488,7 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
                 className="flex-1 overflow-y-auto scroll-smooth px-4 py-5 md:px-8 md:py-7"
               >
                 <div className="w-full max-w-[1440px] mx-auto">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 md:gap-6">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 md:gap-6 items-start">
                     {currentList.map((item, idx) => (
                       <motion.div
                         key={item.id}
@@ -498,9 +498,9 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
                         onClick={() => setSelectedItemIndex(idx)}
                         className="bg-white border border-slate-200 rounded-2xl overflow-hidden cursor-pointer hover:border-[#0f4c81]/50 hover:shadow-xl transition-all group flex flex-col press-effect shadow-sm"
                       >
-                        <div className="aspect-[3/4] overflow-hidden bg-slate-100 relative">
+                        <div className="w-full overflow-hidden bg-slate-100 relative">
                           {isPdfCoverUrl(item.coverUrl) && !pdfJpgMap[item.id] ? (
-                            <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-slate-500 p-4 text-center">
+                            <div className="aspect-[3/4] w-full flex flex-col items-center justify-center gap-2 text-slate-500 p-4 text-center">
                               <Loader2 className="w-6 h-6 text-[#0f4c81] animate-spin" />
                               <span className="text-[10px] font-bold uppercase tracking-wider">Renderizando tapa JPG...</span>
                             </div>
@@ -510,7 +510,7 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
                               alt={item.name}
                               referrerPolicy="no-referrer"
                               onError={handleKioskoImageError}
-                              className="w-full h-full object-cover group-hover:scale-105 transition-all duration-500"
+                              className="w-full h-auto block object-contain group-hover:scale-[1.02] transition-transform duration-500"
                               loading="lazy"
                             />
                           )}

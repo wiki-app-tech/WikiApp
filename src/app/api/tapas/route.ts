@@ -118,15 +118,15 @@ async function scrapeBae(): Promise<string> {
   const fallback = 'https://www.baenegocios.com/files/image/363/363453/6b286d2b97f00.jpg';
   const wrapProxy = (imgUrl: string) => `/api/tapas/image.jpg?url=${encodeURIComponent(imgUrl)}`;
   try {
-    const res = await fetchWithTimeout(tapasUrl, {}, 4000);
+    const res = await fetchWithTimeout(tapasUrl, {}, 4500);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const html = await readTextLimited(res, 140_000);
+    const html = await readTextLimited(res, 240_000);
 
     const linkMatch = html.match(/href=["'](\/tapasbae\/[^"']+\/)["']/i);
     if (linkMatch && linkMatch[1]) {
       const detailRes = await fetchWithTimeout(`${baseUrl}${linkMatch[1]}`, {}, 4000);
       if (detailRes.ok) {
-        const detailHtml = await readTextLimited(detailRes, 140_000);
+        const detailHtml = await readTextLimited(detailRes, 30_000);
         const fullImg = detailHtml.match(/https:\/\/www\.baenegocios\.com\/files\/image\/\d+\/\d+\/[^"'\s)(_]+\.jpe?g/i);
         if (fullImg) return wrapProxy(fullImg[0]);
         const anyImg = detailHtml.match(/https:\/\/(?:www|i1)\.baenegocios\.com\/files\/image\/\d+\/\d+\/[^"'\s)(]+\.(?:jpe?g|webp)/i);
@@ -197,22 +197,26 @@ async function scrapePerfil(): Promise<string> {
 
 async function scrapeCronica(): Promise<string> {
   const baseUrl = 'https://www.cronica.com.ar';
+  const wrapProxy = (imgUrl: string) => `/api/tapas/image.jpg?url=${encodeURIComponent(imgUrl)}`;
   try {
-    const res = await fetchWithTimeout(`${baseUrl}/tapas/`, {}, 4000);
+    const res = await fetchWithTimeout(`${baseUrl}/tapas/`, {}, 4500);
     if (res.ok) {
-      const html = await readTextLimited(res, 140_000);
+      // El listado de /tapas/tapas-del-... aparece cerca del byte ~183 KB
+      const html = await readTextLimited(res, 240_000);
       const linkMatch = html.match(/href=["'](\/tapas\/tapas-del-[^"']+)["']/i);
       if (linkMatch) {
         const detailRes = await fetchWithTimeout(`${baseUrl}${linkMatch[1]}`, {}, 4000);
         if (detailRes.ok) {
-          const detailHtml = await readTextLimited(detailRes, 140_000);
+          // La imagen JPG original está en og:image dentro de los primeros ~3 KB
+          const detailHtml = await readTextLimited(detailRes, 30_000);
           const fullImg = detailHtml.match(/https:\/\/www\.cronica\.com\.ar\/files\/image\/\d+\/\d+\/[^"'\s)(_]+\.jpe?g/i);
-          if (fullImg) return fullImg[0];
+          if (fullImg) return wrapProxy(fullImg[0]);
           const anyImg = detailHtml.match(/https:\/\/(?:www|i1)\.cronica\.com\.ar\/files\/image\/\d+\/\d+\/[^"'\s)(]+\.(?:jpe?g|webp)/i);
           if (anyImg) {
-            return anyImg[0]
+            const clean = anyImg[0]
               .replace('https://i1.cronica.com.ar', 'https://www.cronica.com.ar')
               .replace(/(?:-screen[^.]*|_\d+_\d+!)\.(?:webp|jpe?g)$/i, '.jpg');
+            return wrapProxy(clean);
           }
         }
       }
