@@ -96,6 +96,14 @@ const ACCOUNT_METADATA: Record<string, AccountMeta> = {
   },
 
   // ── Telegram (Canales Públicos) ──
+  'PrensaGobiernoTDF': {
+    sourceName: 'Prensa Gobierno TDF',
+    avatarUrl: '/images/instagram/findelmundo_avatar.jpg',
+    category: 'institucional',
+    defaultLink: 'https://t.me/PrensaGobiernoTDF',
+    platform: 'telegram',
+    scope: 'provincial',
+  },
   'todonoticias': {
     sourceName: 'TN · Canal Telegram',
     category: 'noticias',
@@ -579,7 +587,8 @@ async function syncPlatform(
     ];
   } else if (platform === 'telegram') {
     jobs = [
-      fetchTelegramChannelPosts('todonoticias', '#TN #Telegram #UltimoMomento', 5),
+      fetchTelegramChannelPosts('PrensaGobiernoTDF', '#PrensaGobiernoTDF #TierraDelFuego #Telegram', 6),
+      fetchTelegramChannelPosts('todonoticias', '#TN #Telegram #UltimoMomento', 4),
       fetchTelegramChannelPosts('clarincom', '#Clarin #Telegram #Argentina', 4),
       fetchTelegramChannelPosts('telefenoticias', '#TelefeNoticias #Telegram #Argentina', 4),
     ];

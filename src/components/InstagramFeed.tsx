@@ -1046,6 +1046,7 @@ export default function InstagramFeed({
                         <option value="GobiernodeTierradelFuego">@GobiernodeTierradelFuego (Gobierno TDF)</option>
                       </optgroup>
                       <optgroup label="Telegram & Bluesky">
+                        <option value="PrensaGobiernoTDF">@PrensaGobiernoTDF (Prensa Gobierno TDF · Telegram)</option>
                         <option value="todonoticias">@todonoticias (TN Telegram)</option>
                         <option value="clarincom">@clarincom (Clarín Telegram)</option>
                         <option value="turismotdf.bsky.social">@turismotdf.bsky.social (Turismo TDF)</option>
