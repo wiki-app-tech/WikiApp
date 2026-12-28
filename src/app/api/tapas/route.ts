@@ -382,6 +382,54 @@ async function scrapeElDiaBolivia(): Promise<string> {
   return fallback;
 }
 
+async function scrapePagina12(): Promise<string> {
+  try {
+    const query = encodeURIComponent(JSON.stringify({ uri: '/edicion-impresa/', 'arc-site': 'pagina12' }));
+    const filter = encodeURIComponent('{publishDate,images{url,width,height,additional_properties{originalName,originalUrl,keywords}}}');
+    const apiUrl = `https://www.pagina12.com.ar/pf/api/v3/content/fetch/p12-print-edition?query=${query}&filter=${filter}`;
+    const res = await fetchWithTimeout(apiUrl, { headers: { Accept: 'application/json' } }, 4000);
+    if (res.ok) {
+      const data = await res.json();
+      const images: any[] = Array.isArray(data?.images) ? data.images : [];
+      const getUrl = (im: any) => im?.additional_properties?.originalUrl || im?.url || '';
+      const getName = (im: any) => String(im?.additional_properties?.originalName || '').toLowerCase();
+      const getKw = (im: any) => (Array.isArray(im?.additional_properties?.keywords) ? im.additional_properties.keywords.join(' ').toLowerCase() : '');
+
+      // 1. Priorizar portada nacional principal (originalName = nacional.jpg / tapa nacional)
+      const nationalCover = images.find((im) => {
+        const name = getName(im);
+        const kw = getKw(im);
+        return (
+          /nacional/.test(name) &&
+          !/rosario|bue|cultura|radar|cash|soy|las12/.test(name) &&
+          !/rosario12/.test(kw) &&
+          getUrl(im)
+        );
+      });
+      if (nationalCover) return getUrl(nationalCover);
+
+      // 2. Fallback: primera imagen vertical de alta resolución que no sea suplemento/dibujo
+      const portraitCover = images.find((im) => {
+        const name = getName(im);
+        const kw = getKw(im);
+        const w = Number(im?.width) || 0;
+        const h = Number(im?.height) || 0;
+        return (
+          w >= 600 &&
+          h > w * 1.15 &&
+          !/rosario|bue|cultura|di\d+|radar|cash|soy|las12/.test(name) &&
+          !/rosario12/.test(kw) &&
+          getUrl(im)
+        );
+      });
+      if (portraitCover) return getUrl(portraitCover);
+    }
+  } catch {
+    // fallback a Kiosko abajo
+  }
+  return scrapeKiosko('https://es.kiosko.net/ar/np/ar_pagina12.html', 'ar', 'ar_pagina12');
+}
+
 function buildSourcesDef(): Record<TapasCategory, SourceDef[]> {
   return {
     // Internacionales: 100% deterministic Kiosko URLs (0 Worker HTTP fetches, <0.1 ms CPU)
@@ -399,7 +447,7 @@ function buildSourcesDef(): Record<TapasCategory, SourceDef[]> {
     nacionales: [
       { id: 'clarin', name: 'Clarín', countryOrRegion: 'Argentina', url: 'https://es.kiosko.net/ar/np/ar_clarin.html', chunk: 0, scraper: () => Promise.resolve(getKioskoUrl('ar', 'ar_clarin')) },
       { id: 'lanacion_ar', name: 'La Nación', countryOrRegion: 'Argentina', url: 'https://es.kiosko.net/ar/np/nacion.html', chunk: 0, scraper: () => Promise.resolve(getKioskoUrl('ar', 'nacion')) },
-      { id: 'pagina12', name: 'Página 12', countryOrRegion: 'Argentina', url: 'https://es.kiosko.net/ar/np/ar_pagina12.html', chunk: 0, scraper: () => Promise.resolve(getKioskoUrl('ar', 'ar_pagina12')) },
+      { id: 'pagina12', name: 'Página 12', countryOrRegion: 'Argentina', url: 'https://www.pagina12.com.ar/edicion-impresa/', chunk: 1, scraper: () => scrapePagina12() },
       { id: 'perfil', name: 'Perfil', countryOrRegion: 'Argentina', url: 'https://www.perfil.com/edicion-impresa', chunk: 1, scraper: () => scrapePerfil() },
       { id: 'cronica', name: 'Crónica', countryOrRegion: 'Argentina', url: 'https://www.cronica.com.ar/tapas/', chunk: 1, scraper: () => scrapeCronica() },
       { id: 'bae', name: 'BAE Negocios', countryOrRegion: 'Argentina', url: 'https://www.baenegocios.com/tapasbae/', chunk: 1, scraper: () => scrapeBae() },

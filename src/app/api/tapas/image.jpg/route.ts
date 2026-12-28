@@ -4,6 +4,8 @@ const ALLOWED_HOST_SUFFIXES = [
   'kiosko.net',
   '2001online.com',
   'eldia.com.bo',
+  'arcpublishing.com',
+  'pagina12.com.ar',
   'baenegocios.com',
   'cronica.com.ar',
   'perfil.com',
