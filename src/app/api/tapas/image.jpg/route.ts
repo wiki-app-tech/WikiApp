@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 const ALLOWED_HOST_SUFFIXES = [
   'kiosko.net',
   '2001online.com',
+  'eldia.com.bo',
   'baenegocios.com',
   'cronica.com.ar',
   'perfil.com',
@@ -46,7 +47,7 @@ export async function GET(request: NextRequest) {
     const upstream = await fetch(targetUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
-        'Accept': 'image/jpeg,image/webp,image/*,*/*;q=0.8',
+        'Accept': 'image/jpeg,image/webp,application/pdf,image/*,*/*;q=0.8',
       },
       redirect: 'follow',
     });
@@ -56,16 +57,19 @@ export async function GET(request: NextRequest) {
     }
 
     const contentType = upstream.headers.get('content-type') || 'image/jpeg';
-    const body = await upstream.arrayBuffer();
+    const isPdf = contentType.includes('application/pdf') || targetUrl.toLowerCase().includes('.pdf');
+    const headers: Record<string, string> = {
+      'Content-Type': isPdf ? 'application/pdf' : contentType.startsWith('image/') ? contentType : 'image/jpeg',
+      'Content-Disposition': isPdf ? 'inline; filename="edicion.pdf"' : 'inline; filename="portada.jpg"',
+      'Cache-Control': 'public, max-age=3600, s-maxage=3600',
+      'Access-Control-Allow-Origin': '*',
+    };
+    const contentLength = upstream.headers.get('content-length');
+    if (contentLength) headers['Content-Length'] = contentLength;
 
-    return new NextResponse(body, {
+    return new NextResponse(upstream.body, {
       status: 200,
-      headers: {
-        'Content-Type': contentType.startsWith('image/') ? contentType : 'image/jpeg',
-        'Content-Disposition': 'inline; filename="portada.jpg"',
-        'Cache-Control': 'public, max-age=3600, s-maxage=3600',
-        'Access-Control-Allow-Origin': '*',
-      },
+      headers,
     });
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 502 });

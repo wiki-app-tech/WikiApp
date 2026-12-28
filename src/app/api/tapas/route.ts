@@ -365,6 +365,23 @@ async function scrapeDiario2001(): Promise<string> {
   return scrapeKiosko('https://es.kiosko.net/ve/np/ve_2001.html', 've', 've_2001');
 }
 
+async function scrapeElDiaBolivia(): Promise<string> {
+  const fallback = 'https://eldia.com.bo/sites/default/assets/img/edicion-pdf.png';
+  try {
+    const res = await fetchWithTimeout('https://eldia.com.bo/edicion-pdf', {}, 4500);
+    if (res.ok) {
+      const html = await readTextLimited(res, 40_000);
+      const pdfMatch = html.match(/https:\/\/eldia\.com\.bo\/files\/docs\/[a-z0-9_-]+\.pdf/i);
+      if (pdfMatch && pdfMatch[0]) {
+        return `/api/tapas/image.jpg?url=${encodeURIComponent(pdfMatch[0])}`;
+      }
+    }
+  } catch {
+    // fallback below
+  }
+  return fallback;
+}
+
 function buildSourcesDef(): Record<TapasCategory, SourceDef[]> {
   return {
     // Internacionales: 100% deterministic Kiosko URLs (0 Worker HTTP fetches, <0.1 ms CPU)
@@ -375,7 +392,7 @@ function buildSourcesDef(): Record<TapasCategory, SourceDef[]> {
       { id: 've_2001', name: '2001', countryOrRegion: 'Venezuela', url: 'https://2001online.com/', chunk: 1, scraper: () => scrapeDiario2001() },
       { id: 'nacion_br', name: 'La Nación', countryOrRegion: 'Brasil', url: 'https://es.kiosko.net/py/np/nacion.html', chunk: 0, scraper: () => Promise.resolve(getKioskoUrl('py', 'nacion')) },
       { id: 'elpais_uy', name: 'El País', countryOrRegion: 'Uruguay', url: 'https://es.kiosko.net/uy/np/uy_elpais.html', chunk: 0, scraper: () => Promise.resolve(getKioskoUrl('uy', 'uy_elpais')) },
-      { id: 'potosi', name: 'El Potosí', countryOrRegion: 'Bolivia', url: 'https://es.kiosko.net/bo/np/potosi.html', chunk: 0, scraper: () => Promise.resolve(getKioskoUrl('bo', 'potosi')) },
+      { id: 'eldia_bo', name: 'El Día', countryOrRegion: 'Bolivia', url: 'https://eldia.com.bo/edicion-pdf', chunk: 1, scraper: () => scrapeElDiaBolivia() },
       { id: 'nacion_py', name: 'La Nación', countryOrRegion: 'Paraguay', url: 'https://es.kiosko.net/py/np/nacion.html', chunk: 0, scraper: () => Promise.resolve(getKioskoUrl('py', 'nacion')) },
     ],
     // Nacionales: chunk 0 = 12 instant zero-fetch covers; chunks 1..4 = max 3-4 lightweight scrapes each

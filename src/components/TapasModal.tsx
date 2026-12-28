@@ -36,6 +36,61 @@ function handleKioskoImageError(e: React.SyntheticEvent<HTMLImageElement>) {
   img.src = nextUrl;
 }
 
+function isPdfCoverUrl(url?: string): boolean {
+  if (!url) return false;
+  return /\.pdf(?:$|[?#&%])/i.test(decodeURIComponent(url));
+}
+
+let pdfJsLoadPromise: Promise<any> | null = null;
+function loadPdfJs(): Promise<any> {
+  if (typeof window === 'undefined') return Promise.resolve(null);
+  if ((window as any).pdfjsLib) return Promise.resolve((window as any).pdfjsLib);
+  if (pdfJsLoadPromise) return pdfJsLoadPromise;
+  pdfJsLoadPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+    script.async = true;
+    script.onload = () => {
+      const lib = (window as any).pdfjsLib;
+      if (lib) {
+        lib.GlobalWorkerOptions.workerSrc =
+          'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        resolve(lib);
+      } else {
+        reject(new Error('pdfjsLib unavailable'));
+      }
+    };
+    script.onerror = () => reject(new Error('Failed to load pdf.js'));
+    document.head.appendChild(script);
+  });
+  return pdfJsLoadPromise;
+}
+
+async function renderPdfFirstPageToJpg(pdfUrl: string): Promise<{ objectUrl: string; blob: Blob } | null> {
+  try {
+    const pdfjsLib = await loadPdfJs();
+    if (!pdfjsLib) return null;
+    const loadingTask = pdfjsLib.getDocument({ url: pdfUrl, disableAutoFetch: true, disableStream: false });
+    const pdf = await loadingTask.promise;
+    const page = await pdf.getPage(1);
+    const viewport = page.getViewport({ scale: 1.5 });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    const blob: Blob | null = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.92));
+    if (!blob) return null;
+    return { objectUrl: URL.createObjectURL(blob), blob };
+  } catch (err) {
+    console.warn('PDF cover render warning:', err);
+    return null;
+  }
+}
+
 interface TapasModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -53,6 +108,8 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
   const [activeCategory, setActiveCategory] = useState<'internacionales' | 'nacionales' | 'provinciales'>('internacionales');
   const [selectedItemIndex, setSelectedItemIndex] = useState<number | null>(null);
   const [showBackToTop, setShowBackToTop] = useState(false);
+  const [pdfJpgMap, setPdfJpgMap] = useState<Record<string, { objectUrl: string; blob: Blob }>>({});
+  const pdfRequestedRef = useRef<Set<string>>(new Set());
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   
   // Zoom & Pan state for the detail viewer
@@ -104,6 +161,27 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
   const currentList = data[activeCategory] || [];
   const loading = Boolean(loadingCategories[activeCategory]) && currentList.length === 0;
   const selectedItem = selectedItemIndex !== null ? currentList[selectedItemIndex] : null;
+
+  // Render Page 1 of any PDF front-page edition (e.g. El Día Bolivia) into a real JPG automatically
+  useEffect(() => {
+    if (!isOpen) return;
+    currentList.forEach((item) => {
+      if (isPdfCoverUrl(item.coverUrl) && !pdfRequestedRef.current.has(item.id)) {
+        pdfRequestedRef.current.add(item.id);
+        renderPdfFirstPageToJpg(item.coverUrl).then((rendered) => {
+          if (rendered) {
+            setPdfJpgMap((prev) => ({ ...prev, [item.id]: rendered }));
+          }
+        });
+      }
+    });
+  }, [isOpen, currentList]);
+
+  const getDisplayCoverUrl = (item: TapasItem | null) => {
+    if (!item) return '';
+    if (pdfJpgMap[item.id]) return pdfJpgMap[item.id].objectUrl;
+    return item.coverUrl;
+  };
 
   // Reset zoom & pan when switching selected newspaper
   useEffect(() => {
@@ -235,12 +313,17 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
   };
 
   // Helper to trigger direct JPG image download
-  const handleDownload = async (url: string, filename: string) => {
+  const handleDownload = async (url: string, filename: string, itemId?: string) => {
     try {
-      const fetchUrl = getProxiedJpgUrl(url);
-      const res = await fetch(fetchUrl);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const blob = await res.blob();
+      let blob: Blob;
+      if (itemId && pdfJpgMap[itemId]) {
+        blob = pdfJpgMap[itemId].blob;
+      } else {
+        const fetchUrl = getProxiedJpgUrl(url);
+        const res = await fetch(fetchUrl);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        blob = await res.blob();
+      }
       const blobUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = blobUrl;
@@ -263,13 +346,18 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
       `📅 ${item.date}`
     ].join('\n');
 
-    const coverLink = resolveAbsoluteCoverUrl(item.coverUrl, item.url);
+    const coverLink = isPdfCoverUrl(item.coverUrl)
+      ? item.url
+      : resolveAbsoluteCoverUrl(item.coverUrl, item.url);
 
     if (navigator.share && navigator.canShare) {
       try {
-        const response = await fetch(getProxiedJpgUrl(item.coverUrl));
-        if (response.ok) {
-          const blob = await response.blob();
+        let blob: Blob | null = pdfJpgMap[item.id]?.blob || null;
+        if (!blob && !isPdfCoverUrl(item.coverUrl)) {
+          const response = await fetch(getProxiedJpgUrl(item.coverUrl));
+          if (response.ok) blob = await response.blob();
+        }
+        if (blob) {
           const file = new File([blob], `${item.id}-tapa.jpg`, { type: 'image/jpeg' });
 
           if (navigator.canShare({ files: [file] })) {
@@ -411,14 +499,21 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
                         className="bg-white border border-slate-200 rounded-2xl overflow-hidden cursor-pointer hover:border-[#0f4c81]/50 hover:shadow-xl transition-all group flex flex-col press-effect shadow-sm"
                       >
                         <div className="aspect-[3/4] overflow-hidden bg-slate-100 relative">
-                          <img
-                            src={item.coverUrl}
-                            alt={item.name}
-                            referrerPolicy="no-referrer"
-                            onError={handleKioskoImageError}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-all duration-500"
-                            loading="lazy"
-                          />
+                          {isPdfCoverUrl(item.coverUrl) && !pdfJpgMap[item.id] ? (
+                            <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-slate-500 p-4 text-center">
+                              <Loader2 className="w-6 h-6 text-[#0f4c81] animate-spin" />
+                              <span className="text-[10px] font-bold uppercase tracking-wider">Renderizando tapa JPG...</span>
+                            </div>
+                          ) : (
+                            <img
+                              src={getDisplayCoverUrl(item)}
+                              alt={item.name}
+                              referrerPolicy="no-referrer"
+                              onError={handleKioskoImageError}
+                              className="w-full h-full object-cover group-hover:scale-105 transition-all duration-500"
+                              loading="lazy"
+                            />
+                          )}
                           <div className="absolute top-3 right-3 bg-white/95 backdrop-blur-md border border-slate-200 rounded-full px-3 py-1 text-[9px] font-black uppercase tracking-wider text-[#0f4c81] shadow-xs">
                             {item.countryOrRegion}
                           </div>
@@ -572,7 +667,7 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
                       >
                         <motion.img
                           ref={imageRef}
-                          src={selectedItem?.coverUrl}
+                          src={getDisplayCoverUrl(selectedItem)}
                           alt={selectedItem?.name}
                           referrerPolicy="no-referrer"
                           onError={handleKioskoImageError}
@@ -647,7 +742,7 @@ export default function TapasModal({ isOpen, onClose }: TapasModalProps) {
                       {/* Actions */}
                       <div className="flex flex-col sm:flex-row lg:flex-col gap-2 pt-4 md:pt-6 border-t border-slate-200">
                         <button
-                          onClick={() => handleDownload(selectedItem?.coverUrl || '', `${selectedItem?.id}-tapa-${selectedItem?.date.replace(/\//g, '-')}.jpg`)}
+                          onClick={() => handleDownload(selectedItem?.coverUrl || '', `${selectedItem?.id}-tapa-${selectedItem?.date.replace(/\//g, '-')}.jpg`, selectedItem?.id)}
                           className="flex-1 py-2.5 md:py-3 bg-[#0f4c81] hover:bg-[#0c3b66] text-white rounded-xl text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 shadow-sm transition-all"
                         >
                           <Download className="w-4 h-4" />
