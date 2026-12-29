@@ -15,18 +15,20 @@ interface TapasItem {
   order?: number;
 }
 
+type ScrapeResult = string | { coverUrl: string; url?: string };
+
 interface SourceDef {
   id: string;
   name: string;
   countryOrRegion: string;
   url: string;
   chunk: number; // 0 = zero-fetch instant, 1..4 = tiny scrape batches (<=4 sites per request)
-  scraper: () => Promise<string>;
+  scraper: () => Promise<ScrapeResult>;
 }
 
 // Per-item in-memory cache (30 min TTL) to minimize Worker CPU on Cloudflare Free Plan
 const CACHE_TTL_MS = 30 * 60 * 1000;
-const coverCache = new Map<string, { coverUrl: string; ts: number }>();
+const coverCache = new Map<string, { coverUrl: string; url?: string; ts: number }>();
 
 // Helper to get today's date in Argentina time (UTC-3) in YYYY/MM/DD format
 function getArgentinaDateParts(offsetDays = 0) {
@@ -195,36 +197,85 @@ async function scrapePerfil(): Promise<string> {
   return getKioskoUrl('ar', 'ar_perfil');
 }
 
-async function scrapeCronica(): Promise<string> {
+function buildCronicaDailySlug(offsetDays = 0, prefix: 'tapas-del' | 'las-tapas-del' = 'tapas-del'): string {
+  const days = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
+  const months = [
+    'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+    'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
+  ];
+  const arMs = Date.now() - 3 * 60 * 60 * 1000 - offsetDays * 24 * 60 * 60 * 1000;
+  const d = new Date(arMs);
+  const dow = days[d.getUTCDay()];
+  const dayNum = d.getUTCDate();
+  const monthName = months[d.getUTCMonth()];
+  const year = d.getUTCFullYear();
+  return `/tapas/${prefix}-${dow}-${dayNum}-de-${monthName}-de-${year}/`;
+}
+
+function extractCronicaFullCoverFromDetailHtml(detailHtml: string): string | null {
+  // 1. Tapa completa vertical embebida en <figure class="vsmimage"> (~700x823 JPG, ~180 KB, sin recorte)
+  const figureMatch =
+    detailHtml.match(/<figure[^>]*class=["']vsmimage["'][^>]*>[\s\S]{0,1400}?vsmsrc=["'](\/files\/image\/\d+\/\d+\/[^"']+\.jpe?g[^"']*)["']/i) ||
+    detailHtml.match(/vsmsrc=["'](\/files\/image\/\d+\/\d+\/[^"']+_700_\d+!\.jpe?g[^"']*)["']/i);
+  if (figureMatch && figureMatch[1]) {
+    const relPath = figureMatch[1].replace(/&amp;/gi, '&');
+    return `https://i1.cronica.com.ar${relPath}`;
+  }
+
+  // 2. Respaldo: imagen vertical completa en JSON-LD (servida desde CDN i1 para evitar 403/timeout)
+  const jsonLdImg = detailHtml.match(/"image"\s*:\s*"(https:\/\/www\.cronica\.com\.ar\/files\/image\/\d+\/\d+\/[^"'\s)(_]+\.jpe?g)"/i);
+  if (jsonLdImg && jsonLdImg[1]) {
+    const i1Url = jsonLdImg[1].replace('https://www.cronica.com.ar', 'https://i1.cronica.com.ar');
+    return `/api/tapas/image.jpg?url=${encodeURIComponent(i1Url)}`;
+  }
+
+  return null;
+}
+
+async function scrapeCronica(): Promise<ScrapeResult> {
   const baseUrl = 'https://www.cronica.com.ar';
-  const wrapProxy = (imgUrl: string) => `/api/tapas/image.jpg?url=${encodeURIComponent(imgUrl)}`;
+
+  const tryDetailPage = async (pathOrUrl: string): Promise<{ coverUrl: string; url: string } | null> => {
+    const detailUrl = pathOrUrl.startsWith('http') ? pathOrUrl : `${baseUrl}${pathOrUrl}`;
+    try {
+      const detailRes = await fetchWithTimeout(detailUrl, {}, 4500);
+      if (!detailRes.ok) return null;
+      // El <figure class="vsmimage"> con la tapa vertical completa (700x823) aparece cerca del byte ~225 KB
+      const detailHtml = await readTextLimited(detailRes, 250_000);
+      const coverUrl = extractCronicaFullCoverFromDetailHtml(detailHtml);
+      if (coverUrl) {
+        return { coverUrl, url: detailUrl };
+      }
+    } catch {
+      // probar siguiente ruta
+    }
+    return null;
+  };
+
   try {
+    // 1. Ir directo a la URL diaria completa del día de hoy (evita el recorte de /tapas/ y ahorra 1 fetch)
+    const todayDirect = await tryDetailPage(buildCronicaDailySlug(0, 'tapas-del'));
+    if (todayDirect) return todayDirect;
+
+    // 2. Si hoy usa el prefijo "las-tapas-del-..." o slug distinto (o aún no salió la edición de hoy), leer índice /tapas/
     const res = await fetchWithTimeout(`${baseUrl}/tapas/`, {}, 4500);
     if (res.ok) {
-      // El listado de /tapas/tapas-del-... aparece cerca del byte ~183 KB
       const html = await readTextLimited(res, 240_000);
-      const linkMatch = html.match(/href=["'](\/tapas\/tapas-del-[^"']+)["']/i);
-      if (linkMatch) {
-        const detailRes = await fetchWithTimeout(`${baseUrl}${linkMatch[1]}`, {}, 4000);
-        if (detailRes.ok) {
-          // La imagen JPG original está en og:image dentro de los primeros ~3 KB
-          const detailHtml = await readTextLimited(detailRes, 30_000);
-          const fullImg = detailHtml.match(/https:\/\/www\.cronica\.com\.ar\/files\/image\/\d+\/\d+\/[^"'\s)(_]+\.jpe?g/i);
-          if (fullImg) return wrapProxy(fullImg[0]);
-          const anyImg = detailHtml.match(/https:\/\/(?:www|i1)\.cronica\.com\.ar\/files\/image\/\d+\/\d+\/[^"'\s)(]+\.(?:jpe?g|webp)/i);
-          if (anyImg) {
-            const clean = anyImg[0]
-              .replace('https://i1.cronica.com.ar', 'https://www.cronica.com.ar')
-              .replace(/(?:-screen[^.]*|_\d+_\d+!)\.(?:webp|jpe?g)$/i, '.jpg');
-            return wrapProxy(clean);
-          }
-        }
+      const linkMatch = html.match(/href=["'](\/tapas\/(?:las-)?tapas-del-[^"']+)["']/i);
+      if (linkMatch && linkMatch[1]) {
+        const fromIndex = await tryDetailPage(linkMatch[1]);
+        if (fromIndex) return fromIndex;
       }
     }
+
+    // 3. Respaldo directo al día anterior si aún no publicó hoy
+    const yesterdayDirect = await tryDetailPage(buildCronicaDailySlug(1, 'tapas-del'));
+    if (yesterdayDirect) return yesterdayDirect;
   } catch {
-    // fallback below
+    // fallback abajo
   }
-  return getKioskoUrl('ar', 'ar_cronica');
+
+  return scrapeKiosko('https://es.kiosko.net/ar/np/ar_cronica.html', 'ar', 'ar_cronica');
 }
 
 async function scrapeElLiberal(): Promise<string> {
@@ -562,7 +613,7 @@ async function resolveItem(category: TapasCategory, item: SourceDef, order: numb
         id: item.id,
         name: item.name,
         category,
-        url: item.url,
+        url: cached.url || item.url,
         coverUrl: cached.coverUrl,
         countryOrRegion: item.countryOrRegion,
         date: formattedDate,
@@ -571,15 +622,17 @@ async function resolveItem(category: TapasCategory, item: SourceDef, order: numb
     }
   }
 
-  const coverUrl = await item.scraper();
+  const scraped = await item.scraper();
+  const coverUrl = typeof scraped === 'string' ? scraped : scraped.coverUrl;
+  const resolvedUrl = typeof scraped === 'string' ? item.url : scraped.url || item.url;
   if (item.chunk > 0) {
-    coverCache.set(item.id, { coverUrl, ts: now });
+    coverCache.set(item.id, { coverUrl, url: resolvedUrl, ts: now });
   }
   return {
     id: item.id,
     name: item.name,
     category,
-    url: item.url,
+    url: resolvedUrl,
     coverUrl,
     countryOrRegion: item.countryOrRegion,
     date: formattedDate,
@@ -642,7 +695,7 @@ export async function GET(request: Request) {
               id: item.id,
               name: item.name,
               category,
-              url: item.url,
+              url: cached.url || item.url,
               coverUrl: cached.coverUrl,
               countryOrRegion: item.countryOrRegion,
               date: formatted,
