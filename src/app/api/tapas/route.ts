@@ -288,19 +288,25 @@ async function scrapePublicaLa(storeUrl: string, fallback: string): Promise<stri
   return fallback;
 }
 
-async function scrapeHoyDia(): Promise<string> {
-  const fallback = 'https://hoydia.com.ar/wp-content/uploads/2026/07/Menu_EdicionImpresa-optimized.webp';
+async function scrapeLaVoz(): Promise<string> {
+  const wrapProxy = (imgUrl: string) => `/api/tapas/image.jpg?url=${encodeURIComponent(imgUrl)}`;
   try {
-    const res = await fetchWithTimeout('https://hoydia.com.ar/tapa-del-dia/', {}, 4000);
+    const res = await fetchWithTimeout('https://servicios.lavoz.com.ar/edicion-impresa', {}, 4500);
     if (res.ok) {
-      const html = maybeUnescapeSlashes(await readTextLimited(res, 160_000));
-      const match = html.match(/https:\/\/hoydia\.com\.ar\/wp-content\/uploads\/\d{4}\/\d{2}\/tapa-[^"'\s)(]+\.(?:jpe?g|webp|png)/i);
-      if (match) return match[0];
+      // El <amp-img> con la tapa oficial de PressReader (i.prcdn.co) aparece cerca del byte ~51 KB
+      const html = await readTextLimited(res, 75_000);
+      const match = html.match(/https:\/\/i\.prcdn\.co\/pressdisplay\/docserver\/getimage\.aspx\?[^"'\s<>]+/i);
+      if (match && match[0]) {
+        const cleanUrl = match[0]
+          .replace(/&amp;/gi, '&')
+          .replace(/scale=\d+/i, 'scale=100');
+        return wrapProxy(cleanUrl);
+      }
     }
   } catch {
-    // fallback
+    // fallback a Kiosko abajo
   }
-  return fallback;
+  return scrapeKiosko('https://es.kiosko.net/ar/np/ar_voz_interior.html', 'ar', 'ar_voz_interior');
 }
 
 async function scrapeNuevaRioja(): Promise<string> {
@@ -457,7 +463,7 @@ function buildSourcesDef(): Record<TapasCategory, SourceDef[]> {
       { id: 'bae', name: 'BAE Negocios', countryOrRegion: 'Argentina', url: 'https://www.baenegocios.com/tapasbae/', chunk: 1, scraper: () => scrapeBae() },
       { id: 'ambito', name: 'Ámbito Financiero', countryOrRegion: 'Argentina', url: 'https://es.kiosko.net/ar/np/ar_ambito.html', chunk: 3, scraper: () => scrapeKiosko('https://es.kiosko.net/ar/np/ar_ambito.html', 'ar', 'ar_ambito', 'https://img.kiosko.net/2023/05/22/ar/ar_ambito.750.jpg') },
       { id: 'cronista', name: 'El Cronista', countryOrRegion: 'Argentina', url: 'https://es.kiosko.net/ar/np/ar_cronista.html', chunk: 0, scraper: () => Promise.resolve(getKioskoUrl('ar', 'ar_cronista')) },
-      { id: 'lavoz', name: 'La Voz del Interior', countryOrRegion: 'Córdoba', url: 'https://servicios.lavoz.com.ar/edicion-impresa', chunk: 0, scraper: () => Promise.resolve(getKioskoUrl('ar', 'ar_voz_interior')) },
+      { id: 'lavoz', name: 'La Voz del Interior', countryOrRegion: 'Córdoba', url: 'https://www.lavoz.com.ar/', chunk: 3, scraper: () => scrapeLaVoz() },
       { id: 'lacapital_rosario', name: 'La Capital', countryOrRegion: 'Rosario', url: 'https://www.lacapital.com.ar/', chunk: 0, scraper: () => Promise.resolve(getKioskoUrl('ar', 'ar_capital_rosario')) },
       { id: 'eldia', name: 'El Día', countryOrRegion: 'La Plata', url: 'https://www.eldia.com/', chunk: 2, scraper: () => scrapeKiosko('https://es.kiosko.net/ar/np/ar_eldia.html', 'ar', 'ar_eldia') },
       { id: 'lagaceta', name: 'La Gaceta', countryOrRegion: 'Tucumán', url: 'https://www.lagaceta.com.ar/', chunk: 2, scraper: () => scrapeKiosko('https://es.kiosko.net/ar/np/ar_gaceta.html', 'ar', 'ar_gaceta') },
@@ -468,7 +474,6 @@ function buildSourcesDef(): Record<TapasCategory, SourceDef[]> {
       { id: 'elterritorio', name: 'El Territorio', countryOrRegion: 'Misiones', url: 'https://www.elterritorio.com.ar/', chunk: 0, scraper: () => Promise.resolve(getElTerritorioCoverUrl()) },
       { id: 'laopinion_rafaela', name: 'La Opinión', countryOrRegion: 'Rafaela', url: 'https://diariolaopinion.com.ar/edicion-impresa', chunk: 3, scraper: () => scrapeLaOpinionRafaela() },
       { id: 'democracia', name: 'Diario Democracia', countryOrRegion: 'Junín', url: 'https://www.diariodemocracia.com/', chunk: 3, scraper: () => scrapePublicaLa('https://digital.diariodemocracia.com/', 'https://digital.diariodemocracia.com/images/stores-badges/google-play-badge_es.png') },
-      { id: 'hoydia', name: 'Hoy Día Córdoba', countryOrRegion: 'Córdoba', url: 'https://hoydia.com.ar/tapa-del-dia/', chunk: 3, scraper: () => scrapeHoyDia() },
       { id: 'nuevarioja', name: 'Nueva Rioja', countryOrRegion: 'La Rioja', url: 'https://nuevarioja.com.ar/edicion-impresa', chunk: 4, scraper: () => scrapeNuevaRioja() },
       { id: 'eldiariocba', name: 'El Diario del Centro', countryOrRegion: 'Villa María', url: 'https://www.eldiariocba.com.ar/', chunk: 4, scraper: () => scrapeElDiarioCba() },
       { id: 'elindependiente', name: 'El Independiente', countryOrRegion: 'La Rioja', url: 'https://elindependiente.com.ar/edicionpapel/', chunk: 4, scraper: () => scrapeElIndependiente() },
