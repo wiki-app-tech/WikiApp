@@ -6,8 +6,18 @@ import { LayoutDashboard, Compass, Settings, Bookmark, Search, Cloud, ChevronRig
 import { shareArticleToWhatsApp, shareArticleToTelegram, shareArticleToInstagram } from '@/utils/shareArticle';
 import TdfStickyStatusBar from './TdfStickyStatusBar';
 import TdfThreeTierFeed from './TdfThreeTierFeed';
+import TdfRoadStatusModule, { type AsyncLoadStatus } from './TdfRoadStatusModule';
+import { TdfCriticalAlertBanner } from './TdfAlertSystem';
 import BoletinOficialIcon from './BoletinOficialIcon';
-import { getActiveTdfAlerts, type TdfCity } from '@/utils/tdfIntelligence';
+import {
+  collectUnifiedTdfAlerts,
+  detectCityFromCoords,
+  filterAlertsByCity,
+  partitionAlertsByTtl,
+  type TdfCity,
+} from '@/utils/tdfIntelligence';
+import type { UnifiedRoadSegment } from '@/app/api/roads/route';
+import type { SmnAlert } from '@/app/api/alerts/route';
 import { useTheme } from 'next-themes';
 import { useAutoRefresh } from '@/hooks/useAutoRefresh';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -99,17 +109,17 @@ const AirMap = dynamic(
 
 const WikiAppLogo = ({ className = "w-9 h-9" }: { className?: string }) => (
   <svg viewBox="0 0 32 32" className={className} fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="WikiApp TDF">
-    <rect width="32" height="32" rx="7" fill="#0f4c81" />
+    <rect width="32" height="32" rx="7" fill="var(--color-brand)" />
     {/* Ondas de señal / alerta monolineales (1.5px) */}
-    <path d="M9.5 7.5C7.8 9.2 7.8 12 9.5 13.7" stroke="#38bdf8" strokeWidth="1.5" strokeLinecap="round" />
-    <path d="M6.8 5.2C3.8 8.2 3.8 13 6.8 16" stroke="#38bdf8" strokeWidth="1.5" strokeLinecap="round" opacity="0.75" />
-    <path d="M22.5 7.5C24.2 9.2 24.2 12 22.5 13.7" stroke="#38bdf8" strokeWidth="1.5" strokeLinecap="round" />
-    <path d="M25.2 5.2C28.2 8.2 28.2 13 25.2 16" stroke="#38bdf8" strokeWidth="1.5" strokeLinecap="round" opacity="0.75" />
+    <path d="M9.5 7.5C7.8 9.2 7.8 12 9.5 13.7" stroke="var(--color-accent)" strokeWidth="1.5" strokeLinecap="round" />
+    <path d="M6.8 5.2C3.8 8.2 3.8 13 6.8 16" stroke="var(--color-accent)" strokeWidth="1.5" strokeLinecap="round" opacity="0.8" />
+    <path d="M22.5 7.5C24.2 9.2 24.2 12 22.5 13.7" stroke="var(--color-accent)" strokeWidth="1.5" strokeLinecap="round" />
+    <path d="M25.2 5.2C28.2 8.2 28.2 13 25.2 16" stroke="var(--color-accent)" strokeWidth="1.5" strokeLinecap="round" opacity="0.8" />
     {/* Faro / Brújula del Fin del Mundo en trazo monolineal 1.5px */}
-    <circle cx="16" cy="10.5" r="2.2" stroke="#ffffff" strokeWidth="1.5" />
-    <path d="M13.5 13L11.5 25.5H20.5L18.5 13" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    <path d="M12.5 18.5H19.5" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" />
-    <path d="M9 25.5H23" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" />
+    <circle cx="16" cy="10.5" r="2.2" stroke="var(--color-bg)" strokeWidth="1.5" />
+    <path d="M13.5 13L11.5 25.5H20.5L18.5 13" stroke="var(--color-bg)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    <path d="M12.5 18.5H19.5" stroke="var(--color-bg)" strokeWidth="1.5" strokeLinecap="round" />
+    <path d="M9 25.5H23" stroke="var(--color-bg)" strokeWidth="1.5" strokeLinecap="round" />
   </svg>
 );
 
@@ -452,23 +462,41 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
   });
 
   const [pharmacies, setPharmacies] = useState<{ rio_grande: any[], tolhuin: any[], ushuaia: any[] } | null>(null);
+  const [pharmacyStatus, setPharmacyStatus] = useState<AsyncLoadStatus>('loading');
+  const [pharmacyError, setPharmacyError] = useState<string | null>(null);
+  const [pharmacyIsFallback, setPharmacyIsFallback] = useState<boolean>(false);
+
+  const [roadSegments, setRoadSegments] = useState<UnifiedRoadSegment[]>([]);
+  const [roadStatus, setRoadStatus] = useState<AsyncLoadStatus>('loading');
+  const [roadError, setRoadError] = useState<string | null>(null);
+  const [roadSyncedAt, setRoadSyncedAt] = useState<string | null>(null);
+  const [roadIsMockTodo, setRoadIsMockTodo] = useState<boolean>(false);
+
+  const [smnAlerts, setSmnAlerts] = useState<SmnAlert[]>([]);
+  const [smnSyncedAt, setSmnSyncedAt] = useState<string | undefined>(undefined);
+  const [alertsNowMs, setAlertsNowMs] = useState<number>(() => Date.now());
+
   const [selectedPharmacyCity, setSelectedPharmacyCity] = useState<'ushuaia' | 'rio_grande' | 'tolhuin'>('ushuaia');
   const [selectedTdfCity, setSelectedTdfCity] = useState<TdfCity>('all');
+  const [locationSource, setLocationSource] = useState<'auto' | 'manual' | 'default'>('default');
   const [isLocating, setIsLocating] = useState<boolean>(false);
   const [activePharmacyIndex, setActivePharmacyIndex] = useState(0);
 
   // Persistencia de ciudad y categoría en localStorage
-  const handleSelectCity = (city: TdfCity) => {
+  const handleSelectCity = React.useCallback((city: TdfCity, source: 'auto' | 'manual' = 'manual') => {
     setSelectedTdfCity(city);
+    setLocationSource(source);
     if (city !== 'all') {
       setSelectedPharmacyCity(city);
     }
     try {
-      localStorage.setItem('wikiapp_tdf_city', city);
+      if (source === 'manual') {
+        localStorage.setItem('wikiapp_tdf_city', city);
+      }
     } catch {
       // ignore storage error
     }
-  };
+  }, []);
 
   const handleScrollFeedToTop = () => {
     mainScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
@@ -490,45 +518,118 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
     }
   };
 
-  // Detección de ciudad fueguina por geolocalización
-  const handleDetectLocation = () => {
+  // Detección de ciudad fueguina por geolocalización del navegador (automática + fallback manual)
+  const handleDetectLocation = React.useCallback((isAutomatic = false) => {
     if (typeof window === 'undefined' || !('geolocation' in navigator)) return;
     setIsLocating(true);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const { latitude } = pos.coords;
-        let detected: 'ushuaia' | 'rio_grande' | 'tolhuin' = 'ushuaia';
-        if (latitude > -54.15) {
-          detected = 'rio_grande';
-        } else if (latitude >= -54.65 && latitude <= -54.15) {
-          detected = 'tolhuin';
-        } else {
-          detected = 'ushuaia';
+        const { latitude, longitude } = pos.coords;
+        const detected = detectCityFromCoords(latitude, longitude);
+        if (detected) {
+          handleSelectCity(detected, 'auto');
+        } else if (!isAutomatic) {
+          // Si está fuera de TDF y pidió detectar manualmente, mantiene vista provincial
+          handleSelectCity('all', 'manual');
         }
-        handleSelectCity(detected);
         setIsLocating(false);
       },
       () => {
+        // Fallback silencioso al selector manual si el usuario rechaza o falla el GPS
         setIsLocating(false);
       },
-      { timeout: 6000 }
+      { timeout: 6000, maximumAge: 10 * 60 * 1000 }
     );
-  };
+  }, [handleSelectCity]);
 
-  const fetchPharmacies = () => {
-    fetch('/api/pharmacies')
-      .then(res => res.json())
-      .then(data => {
-        if (data && !data.error) {
-          setPharmacies({
-            rio_grande: data.rio_grande || [],
-            tolhuin: data.tolhuin || [],
-            ushuaia: data.ushuaia || []
-          });
-        }
-      })
-      .catch(err => console.error("Error fetching pharmacies:", err));
-  };
+  const fetchPharmacies = React.useCallback(async () => {
+    setPharmacyStatus('loading');
+    setPharmacyError(null);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 9000);
+    try {
+      const res = await fetch('/api/pharmacies', {
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        throw new Error(`Error del servidor (${res.status})`);
+      }
+      const data = await res.json();
+      if (!data || data.error) {
+        throw new Error(data?.error || 'Respuesta inválida de farmacias');
+      }
+      const hasAny =
+        (Array.isArray(data.ushuaia) && data.ushuaia.length > 0) ||
+        (Array.isArray(data.rio_grande) && data.rio_grande.length > 0) ||
+        (Array.isArray(data.tolhuin) && data.tolhuin.length > 0);
+      if (!hasAny) {
+        throw new Error('No se encontraron turnos cargados para hoy');
+      }
+      setPharmacies({
+        rio_grande: data.rio_grande || [],
+        tolhuin: data.tolhuin || [],
+        ushuaia: data.ushuaia || [],
+      });
+      setPharmacyIsFallback(Boolean(data.isFallback));
+      setPharmacyStatus('ready');
+    } catch (err: any) {
+      console.error('Error fetching pharmacies:', err);
+      const isAbort = err?.name === 'AbortError';
+      setPharmacyError(
+        isAbort
+          ? 'Tiempo de espera agotado al consultar turno'
+          : 'No se pudo cargar la farmacia de turno'
+      );
+      setPharmacyStatus('error');
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }, []);
+
+  const fetchRoads = React.useCallback(async () => {
+    setRoadStatus('loading');
+    setRoadError(null);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    try {
+      const res = await fetch('/api/roads', {
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        throw new Error(`Error al consultar rutas (${res.status})`);
+      }
+      const data = await res.json();
+      if (!Array.isArray(data?.segments)) {
+        throw new Error(data?.error || 'Sin tramos disponibles');
+      }
+      setRoadSegments(data.segments);
+      setRoadSyncedAt(data.syncedAt || new Date().toISOString());
+      setRoadIsMockTodo(Boolean(data.isMockTodo));
+      setRoadStatus('ready');
+    } catch (err: any) {
+      console.error('Error fetching unified roads:', err);
+      setRoadError(err?.message || 'No se pudo consultar el estado de rutas');
+      setRoadStatus('error');
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }, []);
+
+  const fetchSmnTdfAlerts = React.useCallback(async () => {
+    try {
+      const res = await fetch('/api/alerts?batch=0', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data?.alerts)) {
+        setSmnAlerts(data.alerts.filter((a: SmnAlert) => a.isTdf));
+        setSmnSyncedAt(data.updatedAt || new Date().toISOString());
+      }
+    } catch (err) {
+      console.warn('Error fetching SMN alerts for status bar:', err);
+    }
+  }, []);
 
   React.useEffect(() => {
     setMounted(true);
@@ -536,10 +637,13 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
     setSyncTime(new Date().toLocaleTimeString());
 
     // Restaurar última selección persistida por el usuario (Ciudad y Categoría)
+    let hasSavedManualCity = false;
     try {
       const savedCity = localStorage.getItem('wikiapp_tdf_city') as TdfCity | null;
       if (savedCity && ['all', 'ushuaia', 'rio_grande', 'tolhuin'].includes(savedCity)) {
+        hasSavedManualCity = true;
         setSelectedTdfCity(savedCity);
+        setLocationSource('manual');
         if (savedCity !== 'all') {
           setSelectedPharmacyCity(savedCity);
         }
@@ -551,20 +655,36 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
     } catch {
       // ignore storage error
     }
-    
-    // Fetch inicial de farmacias
+
+    // Detección automática por geolocalización si el usuario aún no fijó ciudad manualmente
+    if (!hasSavedManualCity) {
+      handleDetectLocation(true);
+    }
+
+    // Fetch inicial de farmacias, rutas unificadas y alertas SMN
     fetchPharmacies();
+    fetchRoads();
+    fetchSmnTdfAlerts();
+
+    const ttlTicker = setInterval(() => {
+      setAlertsNowMs(Date.now());
+    }, 60 * 1000);
+
+    const smnInterval = setInterval(() => {
+      fetchSmnTdfAlerts();
+      fetchRoads();
+    }, 10 * 60 * 1000);
 
     const interval = setInterval(() => {
       const now = new Date();
       setSyncTime(now.toLocaleTimeString());
-      
+
       // El turno de las farmacias comienza a las 09:00 AM.
       // Si la hora es menor a 9, el turno activo corresponde al día anterior.
-      const currentShiftDay = now.getHours() < 9 
-        ? new Date(now.getTime() - 24 * 60 * 60 * 1000).getDate() 
+      const currentShiftDay = now.getHours() < 9
+        ? new Date(now.getTime() - 24 * 60 * 60 * 1000).getDate()
         : now.getDate();
-        
+
       setActiveShiftDay(prev => {
         if (prev !== currentShiftDay) {
           fetchPharmacies();
@@ -573,8 +693,12 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
         return prev;
       });
     }, 1000);
-    return () => clearInterval(interval);
-  }, [setTheme]);
+    return () => {
+      clearInterval(interval);
+      clearInterval(ttlTicker);
+      clearInterval(smnInterval);
+    };
+  }, [setTheme, fetchPharmacies, fetchRoads, fetchSmnTdfAlerts, handleDetectLocation]);
 
   // Rotación del carrusel cada 5 segundos
   useEffect(() => {
@@ -622,11 +746,26 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
     otras: { label: 'Otras', Icon: Compass }
   };
 
-  // Alertas activas clasificadas por nivel, segmentadas por ciudad y con caducidad TTL
-  const activeTdfAlerts = useMemo(
-    () => getActiveTdfAlerts(articles, feedsMap, selectedTdfCity, syncTime),
-    [articles, feedsMap, selectedTdfCity, syncTime]
-  );
+  // Consolidación de alertas reales (SMN + Rutas unificadas + Feeds RSS), partición por TTL y filtro por ciudad
+  const { activeTdfAlerts, archivedTdfAlerts, criticalTdfAlerts, warningTdfAlerts, infoTdfAlerts } = useMemo(() => {
+    const unified = collectUnifiedTdfAlerts({
+      articles,
+      feedsMap,
+      smnAlerts,
+      roadSegments,
+      syncedAtIso: smnSyncedAt || roadSyncedAt || undefined,
+    });
+    const { active, archived } = partitionAlertsByTtl(unified, alertsNowMs);
+    const activeByCity = filterAlertsByCity(active, selectedTdfCity);
+    const archivedByCity = filterAlertsByCity(archived, selectedTdfCity);
+    return {
+      activeTdfAlerts: activeByCity,
+      archivedTdfAlerts: archivedByCity,
+      criticalTdfAlerts: activeByCity.filter((a) => a.severity === 'critical'),
+      warningTdfAlerts: activeByCity.filter((a) => a.severity === 'warning'),
+      infoTdfAlerts: activeByCity.filter((a) => a.severity === 'info'),
+    };
+  }, [articles, feedsMap, smnAlerts, roadSegments, smnSyncedAt, roadSyncedAt, alertsNowMs, selectedTdfCity]);
 
   const availableCategories = useMemo(() => {
       const matchingFeeds = activeScope === 'all' 
@@ -882,7 +1021,7 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                 exit={{ opacity: 0, x: -10 }}
                 className="text-[16px] font-bold tracking-tight text-text-primary whitespace-nowrap"
               >
-                WikiApp <span className="text-[#0f4c81] dark:text-sky-400">TDF</span>
+                WikiApp <span className="text-[var(--color-brand)]">TDF</span>
               </motion.span>
             )}
           </AnimatePresence>
@@ -904,7 +1043,7 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
             <button 
               key={item.id}
               onClick={() => setActiveTab(item.id)} 
-              className={`relative w-full flex items-center gap-4 px-3 py-2.5 rounded-xl group transition-all duration-200 cursor-pointer ${activeTab === item.id ? 'bg-[#0f4c81]/10 text-[#0f4c81] dark:text-sky-400' : 'text-text-secondary hover:bg-surface-sunken'}`}
+              className={`relative w-full flex items-center gap-4 px-3 py-2.5 rounded-xl group transition-all duration-200 cursor-pointer ${activeTab === item.id ? 'bg-[var(--color-brand)]/10 text-[var(--color-brand)]' : 'text-text-secondary hover:bg-surface-sunken'}`}
             >
               <item.icon className="w-5 h-5 stroke-[1.5] shrink-0" />
               
@@ -925,7 +1064,7 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
               {activeTab === item.id && (
                 <motion.div 
                   layoutId="active-nav-indicator"
-                  className="absolute left-0 w-1 h-6 rounded-r-full bg-[#0f4c81] dark:bg-sky-400" 
+                  className="absolute left-0 w-1 h-6 rounded-r-full bg-[var(--color-brand)]" 
                 />
               )}
             </button>
@@ -935,7 +1074,7 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
         <div className="w-full px-2 space-y-1 pb-4 border-t border-border-subtle pt-4">
             <button
               onClick={() => window.dispatchEvent(new CustomEvent('open-pwa-install-modal'))}
-              className="w-full flex items-center gap-4 px-3 py-2.5 rounded-xl text-[#0f4c81] dark:text-sky-400 bg-[#0f4c81]/10 hover:bg-[#0f4c81]/20 transition-all group cursor-pointer"
+              className="w-full flex items-center gap-4 px-3 py-2.5 rounded-xl text-[var(--color-brand)] bg-[var(--color-brand)]/10 hover:bg-[var(--color-brand)]/20 transition-all group cursor-pointer"
               title="Descargar App Web en tu dispositivo"
             >
               <Download className="w-5 h-5 stroke-[1.5] shrink-0" />
@@ -956,7 +1095,7 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                    </div>
                    <div className="flex flex-col md:flex-row md:items-baseline gap-0.5 md:gap-2.5">
                       <h1 className="text-[20px] md:text-[24px] font-bold text-text-primary tracking-tight">
-                         WikiApp <span className="text-[#0f4c81] dark:text-sky-400">TDF</span>
+                         WikiApp <span className="text-[var(--color-brand)]">TDF</span>
                       </h1>
                       <div className="flex items-center gap-2">
                         <span className="text-[12px] md:text-[14px] font-semibold text-text-secondary">
@@ -1047,16 +1186,18 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                         onClick={() => {
                           triggerOriginSync();
                           fetchPharmacies();
+                          fetchRoads();
+                          fetchSmnTdfAlerts();
                         }}
-                        className="hidden sm:flex items-center gap-2.5 bg-slate-100 hover:bg-slate-200/80 dark:bg-white/5 dark:hover:bg-white/10 px-3 py-1.5 md:px-4 md:py-2 rounded-full border border-slate-200 dark:border-white/5 shadow-sm transition-colors cursor-pointer group"
-                        title="Actualización automática activa desde todos los sitios de origen (Web, RSS, Enlaces y Redes). Clic para sincronizar ahora."
+                        className="hidden sm:flex items-center gap-2.5 bg-surface-sunken hover:opacity-90 px-3 py-1.5 md:px-4 md:py-2 rounded-full border border-border-subtle shadow-sm transition-colors cursor-pointer group"
+                        title="Actualización automática activa desde todos los sitios de origen (Web, RSS, Rutas, Alertas SMN y Farmacias). Clic para sincronizar ahora."
                     >
-                        <RefreshCw className={`w-3.5 h-3.5 stroke-[1.5] text-[#0f4c81] dark:text-sky-400 ${isOriginSyncing ? 'animate-spin' : 'group-hover:rotate-180 transition-transform duration-500'}`} />
+                        <RefreshCw className={`w-3.5 h-3.5 stroke-[1.5] text-[var(--color-brand)] ${isOriginSyncing ? 'animate-spin' : 'group-hover:rotate-180 transition-transform duration-500'}`} />
                         <div className="flex flex-col text-left">
-                            <span className="text-[8px] font-bold text-slate-400 dark:text-gray-500 uppercase tracking-widest leading-none">
-                                {isOriginSyncing ? 'Sincronizando origen...' : 'Auto-Sync Origen Activo'}
+                            <span className="text-[10px] font-semibold text-text-secondary leading-none">
+                                {isOriginSyncing ? 'Sincronizando origen...' : 'Auto-Sync Activo'}
                             </span>
-                            <span className="text-[10px] font-bold text-slate-700 dark:text-gray-300 leading-tight tabular-nums">
+                            <span className="text-[11px] font-bold text-text-primary leading-tight tabular-nums">
                                 Sincronizado: {syncTime || '...'}
                             </span>
                         </div>
@@ -1065,18 +1206,28 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
             </div>
         </div>
 
-        {/* 1. FRANJA DE ESTADO FIJA (STICKY) EN LA PARTE SUPERIOR:
-            Estado de Ruta 3 + Farmacia de turno por ciudad (solo nombre) + Clima Hoy (Máx/Mín) + Dólar Oficial y Blue */}
+        {/* 1. FRANJA DE ESTADO FIJA (STICKY) CON 3 INDICADORES:
+            Estado de ruta · Alerta activa de Defensa Civil (o "Sin alertas") · Farmacia de turno */}
         <TdfStickyStatusBar
           selectedCity={selectedTdfCity}
-          onSelectCity={handleSelectCity}
-          activeAlerts={activeTdfAlerts}
-          activePharmacy={getVisiblePharmacies(selectedPharmacyCity)[0] || null}
-          pharmaciesByCity={{
-            ushuaia: getVisiblePharmacies('ushuaia')[0] || null,
-            rio_grande: getVisiblePharmacies('rio_grande')[0] || null,
-            tolhuin: getVisiblePharmacies('tolhuin')[0] || null,
+          locationSource={locationSource}
+          onSelectCity={(city) => handleSelectCity(city, 'manual')}
+          onDetectLocation={() => handleDetectLocation(false)}
+          isLocating={isLocating}
+          roadSegments={roadSegments}
+          roadStatus={roadStatus}
+          onOpenRoadModule={() => {
+            if (activeTab !== 'home') setActiveTab('home');
+            setTimeout(() => {
+              document
+                .getElementById('estado-rutas-tdf')
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }, 60);
           }}
+          criticalAlerts={criticalTdfAlerts}
+          warningAlerts={warningTdfAlerts}
+          nowMs={alertsNowMs}
+          activePharmacy={getVisiblePharmacies(selectedPharmacyCity)[0] || null}
           pharmacyCityName={
             selectedPharmacyCity === 'rio_grande'
               ? 'Río Grande'
@@ -1084,9 +1235,11 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
               ? 'Tolhuin'
               : 'Ushuaia'
           }
+          pharmacyStatus={pharmacyStatus}
+          pharmacyError={pharmacyError}
+          pharmacyIsFallback={pharmacyIsFallback}
+          onRetryPharmacies={fetchPharmacies}
           syncTime={syncTime}
-          onDetectLocation={handleDetectLocation}
-          isLocating={isLocating}
         />
 
         {/* 5. FILTRO PERSISTENTE POR CATEGORÍA Y CIUDAD (CHIPS COMPACTOS SIN SCROLL VERTICAL, CON ÍCONOS LINEALES 1.5PX) */}
@@ -1098,7 +1251,7 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                 onClick={() => handleSelectCategory('all')}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
                   activeCategory === 'all'
-                    ? 'bg-[#0f4c81] text-white'
+                    ? 'bg-[var(--color-brand)] text-white'
                     : 'bg-surface-sunken text-text-secondary hover:bg-slate-200 dark:hover:bg-slate-800'
                 }`}
               >
@@ -1117,7 +1270,7 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                     onClick={() => handleSelectCategory(cat)}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
                       isSelected
-                        ? 'bg-[#0f4c81] text-white'
+                        ? 'bg-[var(--color-brand)] text-white'
                         : 'bg-surface-sunken text-text-secondary hover:bg-slate-200 dark:hover:bg-slate-800'
                     }`}
                   >
@@ -1156,26 +1309,39 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                     </div>
                   )}
 
-                  {/* FLUJO DE INICIO: Noticias TDF + Redes Sociales */}
+                  {/* JERARQUÍA FASE 1: 1) Alertas Críticas (no descartables) -> 2) Estado Unificado de Rutas -> 3) Feed + Alertas Informativas */}
                   {activeTab === 'home' && (
-                    <TdfThreeTierFeed
-                      articles={filteredArticles}
-                      feedsMap={feedsMap}
-                      selectedCity={selectedTdfCity}
-                      activeCategory={activeCategory}
-                      activeAlerts={activeTdfAlerts}
-                      pharmaciesByCity={{
-                        ushuaia: getVisiblePharmacies('ushuaia')[0] || null,
-                        rio_grande: getVisiblePharmacies('rio_grande')[0] || null,
-                        tolhuin: getVisiblePharmacies('tolhuin')[0] || null,
-                      }}
-                      onSelectArticle={setSelectedArticle}
-                      syncTime={syncTime}
-                      readArticleIds={readArticleIds}
-                      onMarkArticleRead={markArticleRead}
-                      showDailySummary={true}
-                      onScrollToTop={handleScrollFeedToTop}
-                    />
+                    <>
+                      <TdfCriticalAlertBanner alerts={criticalTdfAlerts} nowMs={alertsNowMs} />
+
+                      <TdfRoadStatusModule
+                        segments={roadSegments}
+                        status={roadStatus}
+                        errorMessage={roadError}
+                        syncedAt={roadSyncedAt}
+                        isMockTodo={roadIsMockTodo}
+                        selectedCity={selectedTdfCity}
+                        onRetry={fetchRoads}
+                        defaultExpanded={true}
+                      />
+
+                      <TdfThreeTierFeed
+                        articles={filteredArticles}
+                        feedsMap={feedsMap}
+                        selectedCity={selectedTdfCity}
+                        activeCategory={activeCategory}
+                        activeAlerts={activeTdfAlerts}
+                        infoAlerts={infoTdfAlerts}
+                        archivedAlerts={archivedTdfAlerts}
+                        nowMs={alertsNowMs}
+                        onSelectArticle={setSelectedArticle}
+                        syncTime={syncTime}
+                        readArticleIds={readArticleIds}
+                        onMarkArticleRead={markArticleRead}
+                        showDailySummary={true}
+                        onScrollToTop={handleScrollFeedToTop}
+                      />
+                    </>
                   )}
 
                   {/* FUENTES DE NOTICIAS: SOLO TARJETAS EN TIEMPO REAL DE TODOS LOS SITIOS WEB CON RSS */}
@@ -1283,7 +1449,7 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                                             </div>
                                         </div>
 
-                                        <button className="mt-4 w-full py-4 bg-[#0f4c81] text-white font-black uppercase tracking-widest text-[11px] rounded-2xl hover:bg-[#0c3d68] transition-all shadow-lg shadow-blue-900/10 active:scale-95">
+                                        <button className="mt-4 w-full py-4 bg-[var(--color-brand)] text-white font-semibold uppercase tracking-wider text-[12px] rounded-2xl hover:bg-[var(--color-brand-hover)] transition-all shadow-lg active:scale-95">
                                             Generar Reporte Ahora
                                         </button>
                                     </div>
@@ -2351,7 +2517,7 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 16, scale: 0.9 }}
             onClick={handleScrollFeedToTop}
-            className="fixed bottom-20 right-4 lg:bottom-7 lg:right-7 z-40 inline-flex items-center gap-2 px-4 py-3 bg-[#0f4c81] hover:bg-[#0c3b66] text-white rounded-full shadow-xl border border-white/20 text-xs font-black uppercase tracking-wider transition-all active:scale-95 cursor-pointer"
+            className="fixed bottom-20 right-4 lg:bottom-7 lg:right-7 z-40 inline-flex items-center gap-2 px-4 py-3 bg-[var(--color-brand)] hover:bg-[var(--color-brand-hover)] text-white rounded-full shadow-xl border border-white/20 text-xs font-bold uppercase tracking-wider transition-all active:scale-95 cursor-pointer"
             title="Volver al inicio"
             aria-label="Volver al inicio"
           >
