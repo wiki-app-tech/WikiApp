@@ -5,6 +5,7 @@ import type { UnifiedRoadSegment } from '@/app/api/roads/route';
 export type TdfCity = 'all' | 'ushuaia' | 'rio_grande' | 'tolhuin';
 export type AlertSeverity = 'critical' | 'warning' | 'info';
 export type AlertType = 'wind' | 'road_cut' | 'road_caution' | 'weather' | 'general';
+export type EditorialDecisionType = 'confirmed_critical' | 'downgraded_warning' | 'dismissed';
 
 export interface AlertTtlPolicy {
   mode: 'hours' | 'until_update';
@@ -49,14 +50,27 @@ export interface TdfAlertItem {
   type: AlertType;
   /** Las alertas críticas no son descartables por el usuario hasta que la fuente las cierre */
   isDismissible: boolean;
+  /** Las alertas RSS críticas requieren confirmación editorial antes de publicarse como banner crítico */
   editorialConfirmed: boolean;
+  /** Indica si la alerta amerita saltear el cooldown de 30 min de push (ej. Alerta Roja / evacuación / corte total) */
+  isRealEmergency?: boolean;
+  /** Palabras clave que dispararon la clasificación automática */
+  matchedKeywords?: string[];
   isMockTodo?: boolean;
   link?: string;
 }
 
+export interface MergedSourceRef {
+  name: string;
+  link: string;
+}
+
 export interface DeduplicatedArticle extends Article {
   groupedSources: string[];
+  mergedSources: MergedSourceRef[];
   detectedCity: 'ushuaia' | 'rio_grande' | 'tolhuin';
+  autoCategory: string;
+  urgencyLevel: AlertSeverity | 'normal';
   cleanTitle: string;
   cleanDescription: string;
   alertCandidate?: {
@@ -66,12 +80,28 @@ export interface DeduplicatedArticle extends Article {
   };
 }
 
+export interface PushPreferences {
+  enabled: boolean;
+  city: TdfCity;
+}
+
+export interface ArchivedArticlesSummary {
+  active: Article[];
+  archivedCount: number;
+  archivedSamples: Array<{ id: string; title: string; pubDate: string; sourceName: string }>;
+}
+
 export const CITY_LABELS: Record<TdfCity, string> = {
   all: 'Toda TDF',
   ushuaia: 'Ushuaia',
   rio_grande: 'Río Grande',
   tolhuin: 'Tolhuin',
 };
+
+const EDITORIAL_DECISIONS_KEY = 'wikiapp_tdf_editorial_decisions';
+const PUSH_PREFS_KEY = 'wikiapp_tdf_push_prefs';
+const PUSH_COOLDOWN_MS = 30 * 60 * 1000;
+export const ARTICLE_ARCHIVE_DAYS = 30;
 
 export function formatHourAr(dateInput: Date | string | number): string {
   try {
@@ -136,32 +166,93 @@ export function toSentenceCaseTitle(raw: string = ''): string {
   return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 }
 
-/**
- * Genera una huella de texto (fingerprint) normalizada para fusionar notas duplicadas
- */
-export function computeTextFingerprint(title: string, description: string = ''): string {
-  const stopWords = new Set([
-    'de', 'la', 'el', 'en', 'y', 'a', 'los', 'del', 'se', 'las', 'por', 'un',
-    'para', 'con', 'no', 'una', 'su', 'al', 'lo', 'como', 'mas', 'pero', 'sus',
-    'le', 'ya', 'o', 'fue', 'este', 'ha', 'si', 'porque', 'esta', 'son', 'entre',
-    'tdf', 'tierra', 'fuego', 'hoy', 'noticia', 'noticias', 'informate'
-  ]);
+const STOP_WORDS = new Set([
+  'de', 'la', 'el', 'en', 'y', 'a', 'los', 'del', 'se', 'las', 'por', 'un',
+  'para', 'con', 'no', 'una', 'su', 'al', 'lo', 'como', 'mas', 'pero', 'sus',
+  'le', 'ya', 'o', 'fue', 'este', 'ha', 'si', 'porque', 'esta', 'son', 'entre',
+  'tdf', 'tierra', 'fuego', 'hoy', 'noticia', 'noticias', 'informate', 'sobre',
+  'ante', 'desde', 'hasta', 'tras', 'hacia', 'nuevo', 'nueva', 'nuevos', 'nuevas'
+]);
 
-  const normalized = cleanEditorialText(`${title} ${description ? '' : ''}`)
+function extractInformativeTokens(text: string): string[] {
+  const normalized = cleanEditorialText(text)
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9\s]/g, ' ');
 
-  const tokens = normalized
+  return normalized
     .split(/\s+/)
-    .filter((w) => w.length > 3 && !stopWords.has(w))
-    .slice(0, 8);
+    .filter((w) => w.length > 3 && !STOP_WORDS.has(w));
+}
 
+/**
+ * Genera una huella de texto (fingerprint) normalizada para fusionar notas duplicadas
+ */
+export function computeTextFingerprint(title: string, _description: string = ''): string {
+  const tokens = extractInformativeTokens(title).slice(0, 8);
   if (tokens.length < 3) {
-    return normalized.replace(/\s+/g, '').slice(0, 42);
+    return cleanEditorialText(title)
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]/g, '')
+      .slice(0, 42);
   }
   return tokens.join('-');
+}
+
+function jaccardSimilarity(tokensA: string[], tokensB: string[]): number {
+  if (tokensA.length < 3 || tokensB.length < 3) return 0;
+  const setA = new Set(tokensA);
+  const setB = new Set(tokensB);
+  let intersection = 0;
+  for (const t of setA) {
+    if (setB.has(t)) intersection += 1;
+  }
+  const union = setA.size + setB.size - intersection;
+  return union === 0 ? 0 : intersection / union;
+}
+
+/**
+ * Clasificación automática de categoría por palabras clave sobre título y descripción.
+ * Respeta la categoría específica del feed si ya tiene una distinta a "general".
+ */
+export function classifyArticleCategory(
+  article: Article,
+  feedCategory?: string
+): string {
+  if (feedCategory && feedCategory !== 'general') {
+    return feedCategory;
+  }
+  const text = cleanEditorialText(`${article.title} ${article.description || ''}`).toLowerCase();
+
+  if (/(dólar|dolar|inflación|inflacion|paritaria|impuesto|salario|economía|economia|mercado|bcra|presupuesto|comercio|pyme|tarifa)/.test(text)) {
+    return 'economia';
+  }
+  if (/(policía|policia|detenido|robo|hurto|accidente|choque|vuelco|allanamiento|juzgado|fiscal|comisaría|comisaria|incendio|bomberos)/.test(text)) {
+    return 'policial';
+  }
+  if (/(fútbol|futbol|básquet|basquet|rugby|torneo|campeonato|selección|seleccion|atletismo|maratón|maraton|deporte|goles|liga)/.test(text)) {
+    return 'deportes';
+  }
+  if (/(inteligencia artificial|ciberseguridad|tecnología|tecnologia|software|internet|fibra óptica|aplicación|aplicacion|app|satélite|satelite)/.test(text)) {
+    return 'tecnologia';
+  }
+  if (/(turismo|crucero|puerto ushuaia|aeropuerto|cerro castor|temporada invernal|sendero|parque nacional|hotel|visitantes)/.test(text)) {
+    return 'turismo';
+  }
+  if (/(sindicato|gremio|paro|sutef|ate|uom|docentes|medida de fuerza|asamblea gremial|trabajadores)/.test(text)) {
+    return 'gremial';
+  }
+  if (/(legislatura|concejo deliberante|municipio|intendente|gobernador|decreto|boletín oficial|boletin oficial|ministerio|ordenanza)/.test(text)) {
+    return 'institucional';
+  }
+  if (/(ushuaia|río grande|rio grande|tolhuin|tierra del fuego|fueguin|garibaldi|ruta 3)/.test(text)) {
+    return 'noticias';
+  }
+
+  return feedCategory || 'general';
 }
 
 /**
@@ -205,7 +296,6 @@ export function detectTdfCity(
  * Retorna null si las coordenadas están fuera de Tierra del Fuego.
  */
 export function detectCityFromCoords(lat: number, lon: number): 'ushuaia' | 'rio_grande' | 'tolhuin' | null {
-  // Bounding box amplio de Tierra del Fuego
   if (lat > -52.2 || lat < -56.2 || lon > -63.0 || lon < -71.0) {
     return null;
   }
@@ -238,21 +328,96 @@ export function detectOfficialIssuer(text: string, sourceName: string = ''): Tdf
 }
 
 /**
- * Clasifica un artículo entrante en alerta si cumple reglas de palabras clave.
- * Aplica TTL configurable según tipo (viento 6h, corte de ruta hasta actualización, etc.).
+ * Clasifica un artículo entrante en candidata a alerta por palabras clave:
+ * ("alerta", "corte", "ráfagas", "obligatorio", etc.).
+ * Las candidatas críticas detectadas desde feeds RSS nacen con editorialConfirmed = false
+ * para exigir confirmación editorial antes de publicarse como banner crítico.
  */
 export function classifyIncomingAlert(
   article: Article,
   sourceName: string = '',
   ttlOverrides?: Partial<Record<AlertType, AlertTtlPolicy>>
 ): TdfAlertItem | null {
-  const fullText = `${article.title} ${article.description || ''}`;
+  const fullText = cleanEditorialText(`${article.title} ${article.description || ''}`);
   const lower = fullText.toLowerCase();
 
   const pubMs = new Date(article.pubDate).getTime() || Date.now();
   const policies = { ...ALERT_TTL_CONFIG, ...ttlOverrides };
 
-  // Nivel Crítico (rojo)
+  const matchedKeywords: string[] = [];
+
+  const criticalKeywords = [
+    'corte total',
+    'corte de ruta',
+    'ruta cortada',
+    'intransitable',
+    'cierre total',
+    'alerta roja',
+    'alerta meteorológica',
+    'evacuación',
+    'emergencia',
+  ];
+
+  const warningKeywords = [
+    'alerta',
+    'corte',
+    'ráfagas',
+    'rafagas',
+    'obligatorio',
+    'obligatoria',
+    'extrema precaución',
+    'cubiertas de invierno',
+    'portación obligatoria',
+    'calzada con hielo',
+    'escarcha',
+    'alerta amarilla',
+    'alerta naranja',
+    'viento fuerte',
+  ];
+
+  const infoKeywords = [
+    'aviso preventivo',
+    'aviso de defensa civil',
+    'defensa civil informa',
+    'operativo vial',
+    'desvío programado',
+  ];
+
+  // Restringir clasificación de alertas a notas vinculadas con TDF / Patagonia austral / vialidad
+  const isTdfRelevant =
+    /(tierra del fuego|ushuaia|río grande|rio grande|tolhuin|garibaldi|ruta 3|rn 3|defensa civil|vialidad|beagle|fueguin)/i.test(
+      `${fullText} ${sourceName} ${article.sourceId}`
+    );
+  if (!isTdfRelevant) return null;
+
+  for (const kw of criticalKeywords) {
+    if (lower.includes(kw)) matchedKeywords.push(kw);
+  }
+  const hasStrongGusts =
+    (lower.includes('ráfagas') || lower.includes('rafagas')) &&
+    /(85|90|95|100|110|120)\s*km/.test(lower);
+  if (hasStrongGusts) matchedKeywords.push('ráfagas >85 km/h');
+
+  const isCritical = matchedKeywords.length > 0;
+
+  if (!isCritical) {
+    for (const kw of warningKeywords) {
+      if (lower.includes(kw)) matchedKeywords.push(kw);
+    }
+  }
+  const isWarning = !isCritical && matchedKeywords.length > 0;
+
+  if (!isCritical && !isWarning) {
+    for (const kw of infoKeywords) {
+      if (lower.includes(kw)) matchedKeywords.push(kw);
+    }
+  }
+  const isInfo = !isCritical && !isWarning && matchedKeywords.length > 0;
+
+  if (!isCritical && !isWarning && !isInfo) {
+    return null;
+  }
+
   const isRoadCut =
     lower.includes('corte total') ||
     lower.includes('corte de ruta') ||
@@ -260,42 +425,10 @@ export function classifyIncomingAlert(
     lower.includes('intransitable') ||
     lower.includes('cierre total');
 
-  const isCritical =
-    isRoadCut ||
-    lower.includes('alerta roja') ||
-    lower.includes('alerta meteorológica roja') ||
-    (lower.includes('ráfagas') &&
-      (lower.includes('90') || lower.includes('100') || lower.includes('110'))) ||
-    lower.includes('evacuación');
-
-  // Nivel Precaución (ámbar)
-  const isWarning =
-    lower.includes('extrema precaución') ||
-    lower.includes('cubiertas de invierno') ||
-    lower.includes('portación obligatoria') ||
-    lower.includes('uso obligatorio') ||
-    lower.includes('calzada con hielo') ||
-    lower.includes('escarcha') ||
-    lower.includes('alerta amarilla') ||
-    lower.includes('alerta naranja') ||
-    lower.includes('viento fuerte') ||
-    (lower.includes('ruta 3') && lower.includes('precaución'));
-
-  // Nivel Informativo (verde azulado)
-  const isInfo =
-    lower.includes('aviso preventivo') ||
-    lower.includes('aviso de defensa civil') ||
-    lower.includes('defensa civil informa') ||
-    lower.includes('operativo vial') ||
-    lower.includes('desvío programado');
-
-  if (!isCritical && !isWarning && !isInfo) {
-    return null;
-  }
-
   const isWind =
     lower.includes('viento') ||
     lower.includes('ráfaga') ||
+    lower.includes('rafaga') ||
     lower.includes('temporal');
 
   const type: AlertType = isRoadCut
@@ -311,13 +444,11 @@ export function classifyIncomingAlert(
   const policy = policies[type];
   const severity: AlertSeverity = isCritical ? 'critical' : isWarning ? 'warning' : 'info';
 
-  // Los cortes de ruta de feeds se consideran vigentes hasta nueva actualización (con salvaguarda de 48h en noticias RSS viejas)
   const expiresAtMs =
     policy.mode === 'until_update' || policy.hours === null
       ? null
       : pubMs + policy.hours * 3600 * 1000;
 
-  // Evitar resucitar noticias RSS de hace semanas como cortes activos
   if (policy.mode === 'until_update' && Date.now() - pubMs > 48 * 3600 * 1000) {
     return null;
   }
@@ -340,9 +471,92 @@ export function classifyIncomingAlert(
     expiresAtMs,
     type,
     isDismissible: severity !== 'critical',
-    editorialConfirmed: true,
+    // Fase 3 #1: las candidatas críticas provenientes de RSS requieren confirmación editorial
+    editorialConfirmed: severity !== 'critical',
+    isRealEmergency:
+      lower.includes('alerta roja') || lower.includes('evacuación') || lower.includes('corte total'),
+    matchedKeywords: Array.from(new Set(matchedKeywords)),
     link: article.link,
   };
+}
+
+/**
+ * Persistencia local de decisiones editoriales sobre candidatas a alerta crítica.
+ * TODO: Conectar con almacenamiento compartido (Cloudflare KV / D1 / API editorial) para
+ * que las confirmaciones editoriales se sincronicen entre todos los lectores.
+ */
+export function loadEditorialDecisions(): Record<string, EditorialDecisionType> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(EDITORIAL_DECISIONS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveEditorialDecision(
+  alertId: string,
+  decision: EditorialDecisionType
+): Record<string, EditorialDecisionType> {
+  const current = loadEditorialDecisions();
+  const next = { ...current, [alertId]: decision };
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(EDITORIAL_DECISIONS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }
+  return next;
+}
+
+/**
+ * Aplica las decisiones editoriales separando:
+ * - confirmedAlerts: listas para mostrarse según su nivel (crítico/precaución/info)
+ * - pendingCandidates: candidatas críticas desde feeds RSS pendientes de aprobación editorial
+ */
+export function applyEditorialDecisions(
+  alerts: TdfAlertItem[],
+  decisions: Record<string, EditorialDecisionType>
+): { confirmedAlerts: TdfAlertItem[]; pendingCandidates: TdfAlertItem[] } {
+  const confirmedAlerts: TdfAlertItem[] = [];
+  const pendingCandidates: TdfAlertItem[] = [];
+
+  for (const alert of alerts) {
+    const decision = decisions[alert.id];
+    if (decision === 'dismissed') {
+      continue;
+    }
+    if (decision === 'confirmed_critical') {
+      confirmedAlerts.push({
+        ...alert,
+        severity: 'critical',
+        isDismissible: false,
+        editorialConfirmed: true,
+      });
+      continue;
+    }
+    if (decision === 'downgraded_warning') {
+      confirmedAlerts.push({
+        ...alert,
+        severity: 'warning',
+        isDismissible: true,
+        editorialConfirmed: true,
+      });
+      continue;
+    }
+
+    if (alert.severity === 'critical' && !alert.editorialConfirmed) {
+      pendingCandidates.push(alert);
+    } else {
+      confirmedAlerts.push(alert);
+    }
+  }
+
+  return { confirmedAlerts, pendingCandidates };
 }
 
 /**
@@ -399,6 +613,7 @@ export function mapSmnAlertsToTdfAlerts(
       type,
       isDismissible: severity !== 'critical',
       editorialConfirmed: true,
+      isRealEmergency: smn.level === 'rojo',
       link: 'https://www.smn.gob.ar/alertas',
     });
   }
@@ -408,13 +623,11 @@ export function mapSmnAlertsToTdfAlerts(
 
 /**
  * Convierte segmentos del endpoint unificado /api/roads con incidentes viales en alertas
- * trazables (sin duplicar partes viales hardcodeados).
  */
 export function mapRoadsToTdfAlerts(
   segments: UnifiedRoadSegment[],
   syncedAtIso?: string
 ): TdfAlertItem[] {
-  const syncLabel = formatHourAr(syncedAtIso || Date.now());
   const now = Date.now();
   const out: TdfAlertItem[] = [];
 
@@ -442,6 +655,7 @@ export function mapRoadsToTdfAlerts(
       type,
       isDismissible: !isCut,
       editorialConfirmed: true,
+      isRealEmergency: isCut && /cortada|intransitable|corte total/i.test(seg.status),
       isMockTodo: seg.isMockTodo,
       link: seg.officialUrl,
     });
@@ -481,17 +695,11 @@ export function partitionAlertsByTtl(
   return { active, archived };
 }
 
-/**
- * Filtra alertas por ciudad seleccionada (o devuelve todas si city === 'all')
- */
 export function filterAlertsByCity(alerts: TdfAlertItem[], city: TdfCity): TdfAlertItem[] {
   if (city === 'all') return alerts;
   return alerts.filter((a) => a.city === city || a.city === 'all');
 }
 
-/**
- * Filtra tramos de ruta por ciudad seleccionada
- */
 export function filterRoadsByCity(
   segments: UnifiedRoadSegment[],
   city: TdfCity
@@ -500,9 +708,6 @@ export function filterRoadsByCity(
   return segments.filter((s) => s.cities.includes(city) || s.cities.includes('all'));
 }
 
-/**
- * Consolida y deduplica alertas provenientes de SMN, feeds RSS y módulo unificado de rutas
- */
 export function collectUnifiedTdfAlerts(params: {
   articles: Article[];
   feedsMap: Map<string, FeedSource>;
@@ -534,9 +739,6 @@ export function collectUnifiedTdfAlerts(params: {
   });
 }
 
-/**
- * Helper retrocompatible para llamadas existentes
- */
 export function getActiveTdfAlerts(
   articles: Article[],
   feedsMap: Map<string, FeedSource>,
@@ -552,38 +754,85 @@ export function getActiveTdfAlerts(
 }
 
 /**
- * Procesa el feed de artículos:
- * 1. Archiva automáticamente notas de más de 30 días.
- * 2. Deduplica notas repetidas por distintas fuentes y agrupa sus nombres en `groupedSources`.
- * 3. Limpia hashtags sueltos y detecta la ciudad fueguina correspondiente.
+ * Fase 3 #6: Separa notas vigentes (<= 30 días) de notas archivadas automáticamente (> 30 días)
+ */
+export function partitionArticlesByAge(
+  articles: Article[],
+  maxAgeDays: number = ARTICLE_ARCHIVE_DAYS,
+  nowMs: number = Date.now()
+): ArchivedArticlesSummary {
+  const maxAgeMs = maxAgeDays * 24 * 60 * 60 * 1000;
+  const active: Article[] = [];
+  const archivedSamples: ArchivedArticlesSummary['archivedSamples'] = [];
+  let archivedCount = 0;
+
+  for (const article of articles) {
+    const pubMs = new Date(article.pubDate).getTime();
+    if (!Number.isNaN(pubMs) && nowMs - pubMs > maxAgeMs) {
+      archivedCount += 1;
+      if (archivedSamples.length < 8) {
+        archivedSamples.push({
+          id: article.id,
+          title: toSentenceCaseTitle(article.title),
+          pubDate: article.pubDate,
+          sourceName: article.sourceName || 'Medio',
+        });
+      }
+      continue;
+    }
+    active.push(article);
+  }
+
+  return { active, archivedCount, archivedSamples };
+}
+
+/**
+ * Fase 3 #2 y #6:
+ * 1. Archiva automáticamente notas con más de 30 días.
+ * 2. Deduplica notas idénticas o casi idénticas de distintas fuentes (fingerprint + similitud Jaccard)
+ *    fusionándolas en una sola tarjeta con todas sus fuentes agrupadas.
+ * 3. Clasifica automáticamente categoría y urgencia, y limpia hashtags.
  */
 export function deduplicateAndEnrichArticles(
   articles: Article[],
   feedsMap: Map<string, FeedSource>
 ): DeduplicatedArticle[] {
-  const now = Date.now();
-  const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+  const { active } = partitionArticlesByAge(articles, ARTICLE_ARCHIVE_DAYS);
+  const byFingerprint = new Map<string, { item: DeduplicatedArticle; tokens: string[] }>();
 
-  const byFingerprint = new Map<string, DeduplicatedArticle>();
-
-  for (const article of articles) {
-    const pubMs = new Date(article.pubDate).getTime();
-    if (!isNaN(pubMs) && now - pubMs > THIRTY_DAYS_MS) {
-      continue;
-    }
-
+  for (const article of active) {
     const feed = feedsMap.get(article.sourceId);
     const rawSourceName = feed?.name || article.sourceName || 'Medio TDF';
     const sourceName = cleanEditorialText(rawSourceName).replace(/[>»]+$/g, '').trim() || 'Medio TDF';
     const fp = computeTextFingerprint(article.title, article.description);
+    const tokens = extractInformativeTokens(article.title);
 
-    if (byFingerprint.has(fp)) {
-      const existing = byFingerprint.get(fp)!;
+    // 1) Coincidencia exacta por fingerprint
+    let matchedEntry = byFingerprint.get(fp);
+
+    // 2) Coincidencia por similitud semántica de tokens (>= 0.62) para titulares casi idénticos de distintos medios
+    if (!matchedEntry && tokens.length >= 4) {
+      for (const candidate of byFingerprint.values()) {
+        if (jaccardSimilarity(tokens, candidate.tokens) >= 0.62) {
+          matchedEntry = candidate;
+          break;
+        }
+      }
+    }
+
+    if (matchedEntry) {
+      const existing = matchedEntry.item;
       if (!existing.groupedSources.includes(sourceName)) {
         existing.groupedSources.push(sourceName);
+        existing.mergedSources.push({ name: sourceName, link: article.link });
       }
       if (!existing.thumbnail && article.thumbnail) {
         existing.thumbnail = article.thumbnail;
+      }
+      // Conservar la descripción más completa
+      const cleanIncomingDesc = cleanEditorialText(article.description || '');
+      if (cleanIncomingDesc.length > existing.cleanDescription.length) {
+        existing.cleanDescription = cleanIncomingDesc;
       }
       continue;
     }
@@ -594,36 +843,86 @@ export function deduplicateAndEnrichArticles(
       sourceName,
       article.sourceId
     );
+    const autoCategory = classifyArticleCategory(article, feed?.category || article.sourceCategory);
+    const alertCandidateObj = classifyIncomingAlert(article, sourceName);
 
     const enriched: DeduplicatedArticle = {
       ...article,
       groupedSources: [sourceName],
+      mergedSources: [{ name: sourceName, link: article.link }],
       detectedCity,
+      autoCategory,
+      urgencyLevel: alertCandidateObj ? alertCandidateObj.severity : 'normal',
       cleanTitle: cleanEditorialText(article.title),
       cleanDescription: cleanEditorialText(article.description || ''),
+      alertCandidate: alertCandidateObj
+        ? {
+            severity: alertCandidateObj.severity,
+            issuer: alertCandidateObj.issuer,
+            ttlHours: alertCandidateObj.ttlHours,
+          }
+        : undefined,
     };
 
-    byFingerprint.set(fp, enriched);
+    byFingerprint.set(fp, { item: enriched, tokens });
   }
 
-  return Array.from(byFingerprint.values()).sort((a, b) => {
-    const tA = new Date(a.pubDate).getTime() || 0;
-    const tB = new Date(b.pubDate).getTime() || 0;
-    return tB - tA;
-  });
+  return Array.from(byFingerprint.values())
+    .map((e) => e.item)
+    .sort((a, b) => {
+      const tA = new Date(a.pubDate).getTime() || 0;
+      const tB = new Date(b.pubDate).getTime() || 0;
+      return tB - tA;
+    });
 }
 
-const PUSH_COOLDOWN_MS = 30 * 60 * 1000;
+/* ════════════════════════════════════════════════════════════════
+   NOTIFICACIONES PUSH SEGMENTADAS POR CIUDAD (FASE 3 #3)
+   Solo alertas críticas · Máx. 1 cada 30 min salvo emergencia real
+   ════════════════════════════════════════════════════════════════ */
 
-export function canSendSegmentedPush(city: TdfCity, alertId: string): boolean {
+export function loadPushPreferences(): PushPreferences {
+  if (typeof window === 'undefined') return { enabled: false, city: 'all' };
+  try {
+    const raw = localStorage.getItem(PUSH_PREFS_KEY);
+    if (!raw) return { enabled: false, city: 'all' };
+    const parsed = JSON.parse(raw);
+    return {
+      enabled: Boolean(parsed?.enabled),
+      city: ['all', 'ushuaia', 'rio_grande', 'tolhuin'].includes(parsed?.city)
+        ? parsed.city
+        : 'all',
+    };
+  } catch {
+    return { enabled: false, city: 'all' };
+  }
+}
+
+export function savePushPreferences(prefs: PushPreferences): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(PUSH_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore
+  }
+}
+
+export function canSendSegmentedPush(
+  city: TdfCity,
+  alertId: string,
+  isRealEmergency: boolean = false
+): boolean {
   if (typeof window === 'undefined') return false;
   try {
-    const lastSentId = localStorage.getItem('wikiapp_tdf_last_push_id');
-    if (lastSentId === alertId) return false;
+    const sentIdsRaw = localStorage.getItem('wikiapp_tdf_sent_push_ids');
+    const sentIds: string[] = sentIdsRaw ? JSON.parse(sentIdsRaw) : [];
+    if (sentIds.includes(alertId)) return false;
 
-    const lastSentTime = Number(localStorage.getItem(`wikiapp_tdf_last_push_ts_${city}`) || '0');
-    if (Date.now() - lastSentTime < PUSH_COOLDOWN_MS) {
-      return false;
+    if (!isRealEmergency) {
+      const lastSentTime = Number(localStorage.getItem(`wikiapp_tdf_last_push_ts_${city}`) || '0');
+      if (Date.now() - lastSentTime < PUSH_COOLDOWN_MS) {
+        return false;
+      }
     }
     return true;
   } catch {
@@ -631,20 +930,48 @@ export function canSendSegmentedPush(city: TdfCity, alertId: string): boolean {
   }
 }
 
-export function triggerSegmentedCriticalPush(alert: TdfAlertItem, userCity: TdfCity): boolean {
+export async function triggerSegmentedCriticalPush(
+  alert: TdfAlertItem,
+  userCity: TdfCity
+): Promise<boolean> {
   if (typeof window === 'undefined' || !('Notification' in window)) return false;
   if (Notification.permission !== 'granted') return false;
-  if (alert.severity !== 'critical') return false;
+  if (alert.severity !== 'critical' || !alert.editorialConfirmed) return false;
   if (userCity !== 'all' && alert.city !== 'all' && alert.city !== userCity) return false;
-  if (!canSendSegmentedPush(userCity, alert.id)) return false;
+  if (!canSendSegmentedPush(userCity, alert.id, Boolean(alert.isRealEmergency))) return false;
+
+  const title = `${alert.isRealEmergency ? 'EMERGENCIA · ' : 'Alerta crítica · '}${alert.issuer}`;
+  const body = `${toSentenceCaseTitle(alert.title)} (${CITY_LABELS[alert.city]} · ${alert.syncedAt})`;
 
   try {
-    new Notification(`Alerta Crítica · ${alert.issuer}`, {
-      body: `${alert.title} (Sincronizado: ${alert.syncedAt})`,
-      icon: '/icons/icon-192x192.png',
-      tag: alert.id,
-    });
-    localStorage.setItem('wikiapp_tdf_last_push_id', alert.id);
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg) {
+        await reg.showNotification(title, {
+          body,
+          icon: '/icons/icon-192x192.png',
+          badge: '/icons/icon-192x192.png',
+          tag: alert.id,
+        });
+      } else {
+        new Notification(title, {
+          body,
+          icon: '/icons/icon-192x192.png',
+          tag: alert.id,
+        });
+      }
+    } else {
+      new Notification(title, {
+        body,
+        icon: '/icons/icon-192x192.png',
+        tag: alert.id,
+      });
+    }
+
+    const sentIdsRaw = localStorage.getItem('wikiapp_tdf_sent_push_ids');
+    const sentIds: string[] = sentIdsRaw ? JSON.parse(sentIdsRaw) : [];
+    const nextSentIds = [...sentIds.slice(-40), alert.id];
+    localStorage.setItem('wikiapp_tdf_sent_push_ids', JSON.stringify(nextSentIds));
     localStorage.setItem(`wikiapp_tdf_last_push_ts_${userCity}`, String(Date.now()));
     return true;
   } catch {
