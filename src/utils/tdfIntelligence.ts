@@ -1,7 +1,31 @@
 import type { Article, FeedSource } from '@/types';
+import type { SmnAlert } from '@/app/api/alerts/route';
+import type { UnifiedRoadSegment } from '@/app/api/roads/route';
 
 export type TdfCity = 'all' | 'ushuaia' | 'rio_grande' | 'tolhuin';
 export type AlertSeverity = 'critical' | 'warning' | 'info';
+export type AlertType = 'wind' | 'road_cut' | 'road_caution' | 'weather' | 'general';
+
+export interface AlertTtlPolicy {
+  mode: 'hours' | 'until_update';
+  hours: number | null;
+  label: string;
+}
+
+/**
+ * Configuración centralizada y editable de TTL por tipo de alerta.
+ * - wind / weather: vencen automáticamente a las 6 horas (o fecha oficial SMN si existe).
+ * - road_cut: permanecen vigentes hasta nueva actualización oficial del organismo emisor.
+ * - road_caution: 12 horas.
+ * - general: 8 horas.
+ */
+export const ALERT_TTL_CONFIG: Record<AlertType, AlertTtlPolicy> = {
+  wind: { mode: 'hours', hours: 6, label: 'TTL 6 h' },
+  road_cut: { mode: 'until_update', hours: null, label: 'Hasta nueva actualización' },
+  road_caution: { mode: 'hours', hours: 12, label: 'TTL 12 h' },
+  weather: { mode: 'hours', hours: 6, label: 'TTL 6 h' },
+  general: { mode: 'hours', hours: 8, label: 'TTL 8 h' },
+};
 
 export interface TdfAlertItem {
   id: string;
@@ -9,13 +33,24 @@ export interface TdfAlertItem {
   description: string;
   severity: AlertSeverity;
   city: 'ushuaia' | 'rio_grande' | 'tolhuin' | 'all';
-  issuer: 'Defensa Civil TDF' | 'Defensa Civil Ushuaia' | 'Vialidad Nacional' | 'Vialidad Provincial' | 'SMN Oficial';
+  issuer:
+    | 'Defensa Civil TDF'
+    | 'Defensa Civil Ushuaia'
+    | 'Vialidad Nacional'
+    | 'Vialidad Provincial'
+    | 'SMN Oficial';
   syncedAt: string;
   createdAtMs: number;
-  ttlHours: number;
-  expiresAtMs: number;
-  type: 'wind' | 'road_cut' | 'road_caution' | 'general';
+  ttlMode: 'hours' | 'until_update';
+  ttlHours: number | null;
+  ttlLabel: string;
+  /** null cuando ttlMode === 'until_update' (no expira por reloj hasta cierre de la fuente) */
+  expiresAtMs: number | null;
+  type: AlertType;
+  /** Las alertas críticas no son descartables por el usuario hasta que la fuente las cierre */
+  isDismissible: boolean;
   editorialConfirmed: boolean;
+  isMockTodo?: boolean;
   link?: string;
 }
 
@@ -27,8 +62,44 @@ export interface DeduplicatedArticle extends Article {
   alertCandidate?: {
     severity: AlertSeverity;
     issuer: TdfAlertItem['issuer'];
-    ttlHours: number;
+    ttlHours: number | null;
   };
+}
+
+export const CITY_LABELS: Record<TdfCity, string> = {
+  all: 'Toda TDF',
+  ushuaia: 'Ushuaia',
+  rio_grande: 'Río Grande',
+  tolhuin: 'Tolhuin',
+};
+
+export function formatHourAr(dateInput: Date | string | number): string {
+  try {
+    const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+    if (Number.isNaN(d.getTime())) return 'En vivo';
+    return (
+      d.toLocaleTimeString('es-AR', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }) + ' hs'
+    );
+  } catch {
+    return 'En vivo';
+  }
+}
+
+export function formatRemainingTtl(alert: TdfAlertItem, nowMs: number = Date.now()): string {
+  if (alert.ttlMode === 'until_update' || alert.expiresAtMs === null) {
+    return 'Hasta nueva actualización';
+  }
+  const diffMs = alert.expiresAtMs - nowMs;
+  if (diffMs <= 0) return 'Vencida';
+  const totalMins = Math.ceil(diffMs / 60000);
+  if (totalMins < 60) return `Vence en ${totalMins} min`;
+  const hrs = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  return mins > 0 ? `Vence en ${hrs}h ${mins}m` : `Vence en ${hrs}h`;
 }
 
 /**
@@ -67,7 +138,6 @@ export function toSentenceCaseTitle(raw: string = ''): string {
 
 /**
  * Genera una huella de texto (fingerprint) normalizada para fusionar notas duplicadas
- * publicadas por distintas fuentes (ej. partes viales replicados)
  */
 export function computeTextFingerprint(title: string, description: string = ''): string {
   const stopWords = new Set([
@@ -77,7 +147,7 @@ export function computeTextFingerprint(title: string, description: string = ''):
     'tdf', 'tierra', 'fuego', 'hoy', 'noticia', 'noticias', 'informate'
   ]);
 
-  const normalized = cleanEditorialText(title)
+  const normalized = cleanEditorialText(`${title} ${description ? '' : ''}`)
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -131,10 +201,27 @@ export function detectTdfCity(
 }
 
 /**
+ * Detecta ciudad fueguina a partir de coordenadas GPS del navegador.
+ * Retorna null si las coordenadas están fuera de Tierra del Fuego.
+ */
+export function detectCityFromCoords(lat: number, lon: number): 'ushuaia' | 'rio_grande' | 'tolhuin' | null {
+  // Bounding box amplio de Tierra del Fuego
+  if (lat > -52.2 || lat < -56.2 || lon > -63.0 || lon < -71.0) {
+    return null;
+  }
+  if (lat > -54.15) return 'rio_grande';
+  if (lat >= -54.65) return 'tolhuin';
+  return 'ushuaia';
+}
+
+/**
  * Detecta organismo oficial emisor para trazabilidad de alertas
  */
 export function detectOfficialIssuer(text: string, sourceName: string = ''): TdfAlertItem['issuer'] {
   const hay = `${text} ${sourceName}`.toLowerCase();
+  if (hay.includes('servicio meteorológico') || hay.includes('smn')) {
+    return 'SMN Oficial';
+  }
   if (hay.includes('defensa civil ushuaia') || (hay.includes('defensa civil') && hay.includes('ushuaia'))) {
     return 'Defensa Civil Ushuaia';
   }
@@ -151,32 +238,37 @@ export function detectOfficialIssuer(text: string, sourceName: string = ''): Tdf
 }
 
 /**
- * Clasifica automáticamente si un artículo entrante es candidato a alerta y su nivel
- * Reglas simples por palabras clave ("alerta", "corte", "ráfagas", "obligatorio", etc.)
+ * Clasifica un artículo entrante en alerta si cumple reglas de palabras clave.
+ * Aplica TTL configurable según tipo (viento 6h, corte de ruta hasta actualización, etc.).
  */
 export function classifyIncomingAlert(
   article: Article,
-  sourceName: string = ''
+  sourceName: string = '',
+  ttlOverrides?: Partial<Record<AlertType, AlertTtlPolicy>>
 ): TdfAlertItem | null {
   const fullText = `${article.title} ${article.description || ''}`;
   const lower = fullText.toLowerCase();
 
-  // Verificar expiración de 30 días primero
   const pubMs = new Date(article.pubDate).getTime() || Date.now();
-  const ageHours = (Date.now() - pubMs) / (1000 * 60 * 60);
+  const policies = { ...ALERT_TTL_CONFIG, ...ttlOverrides };
 
-  // Palabras clave de Nivel Crítico
-  const isCritical =
+  // Nivel Crítico (rojo)
+  const isRoadCut =
     lower.includes('corte total') ||
     lower.includes('corte de ruta') ||
+    lower.includes('ruta cortada') ||
     lower.includes('intransitable') ||
-    lower.includes('alerta roja') ||
-    lower.includes('alerta meteorológica') ||
-    (lower.includes('ráfagas') && (lower.includes('85') || lower.includes('90') || lower.includes('100') || lower.includes('fuerte'))) ||
-    lower.includes('evacuación') ||
     lower.includes('cierre total');
 
-  // Palabras clave de Nivel Precaución
+  const isCritical =
+    isRoadCut ||
+    lower.includes('alerta roja') ||
+    lower.includes('alerta meteorológica roja') ||
+    (lower.includes('ráfagas') &&
+      (lower.includes('90') || lower.includes('100') || lower.includes('110'))) ||
+    lower.includes('evacuación');
+
+  // Nivel Precaución (ámbar)
   const isWarning =
     lower.includes('extrema precaución') ||
     lower.includes('cubiertas de invierno') ||
@@ -189,142 +281,274 @@ export function classifyIncomingAlert(
     lower.includes('viento fuerte') ||
     (lower.includes('ruta 3') && lower.includes('precaución'));
 
-  if (!isCritical && !isWarning) {
+  // Nivel Informativo (verde azulado)
+  const isInfo =
+    lower.includes('aviso preventivo') ||
+    lower.includes('aviso de defensa civil') ||
+    lower.includes('defensa civil informa') ||
+    lower.includes('operativo vial') ||
+    lower.includes('desvío programado');
+
+  if (!isCritical && !isWarning && !isInfo) {
     return null;
   }
 
-  const isWind = lower.includes('viento') || lower.includes('ráfaga') || lower.includes('meteorológic') || lower.includes('temporal');
-  const ttlHours = isWind ? 6 : 12; // 6 horas para alertas de viento, 12h para estado/corte de ruta
+  const isWind =
+    lower.includes('viento') ||
+    lower.includes('ráfaga') ||
+    lower.includes('temporal');
 
-  // Si ya venció su TTL respecto a su publicación, se descarta automáticamente
-  if (ageHours > ttlHours) {
+  const type: AlertType = isRoadCut
+    ? 'road_cut'
+    : isWind
+    ? 'wind'
+    : isWarning && (lower.includes('ruta') || lower.includes('calzada') || lower.includes('garibaldi'))
+    ? 'road_caution'
+    : isCritical || isWarning
+    ? 'weather'
+    : 'general';
+
+  const policy = policies[type];
+  const severity: AlertSeverity = isCritical ? 'critical' : isWarning ? 'warning' : 'info';
+
+  // Los cortes de ruta de feeds se consideran vigentes hasta nueva actualización (con salvaguarda de 48h en noticias RSS viejas)
+  const expiresAtMs =
+    policy.mode === 'until_update' || policy.hours === null
+      ? null
+      : pubMs + policy.hours * 3600 * 1000;
+
+  // Evitar resucitar noticias RSS de hace semanas como cortes activos
+  if (policy.mode === 'until_update' && Date.now() - pubMs > 48 * 3600 * 1000) {
     return null;
   }
 
   const city = detectTdfCity(article.title, article.description, sourceName, article.sourceId);
   const issuer = detectOfficialIssuer(fullText, sourceName);
-  const syncTime = new Date(pubMs).toLocaleTimeString('es-AR', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
 
   return {
-    id: `alert-${article.id}`,
+    id: `rss-alert-${article.id}`,
     title: toSentenceCaseTitle(article.title),
     description: cleanEditorialText(article.description || article.title),
-    severity: isCritical ? 'critical' : 'warning',
+    severity,
     city,
     issuer,
-    syncedAt: `${syncTime} hs`,
+    syncedAt: formatHourAr(pubMs),
     createdAtMs: pubMs,
-    ttlHours,
-    expiresAtMs: pubMs + ttlHours * 3600 * 1000,
-    type: isWind ? 'wind' : isCritical ? 'road_cut' : 'road_caution',
+    ttlMode: policy.mode,
+    ttlHours: policy.hours,
+    ttlLabel: policy.label,
+    expiresAtMs,
+    type,
+    isDismissible: severity !== 'critical',
     editorialConfirmed: true,
     link: article.link,
   };
 }
 
 /**
- * Alertas operativas base de referencia con TTL y trazabilidad oficial por ciudad
+ * Convierte alertas reales del Sistema de Alerta Temprana (SMN /api/alerts) al modelo TdfAlertItem
+ */
+export function mapSmnAlertsToTdfAlerts(
+  smnAlerts: SmnAlert[],
+  syncedAtIso?: string
+): TdfAlertItem[] {
+  const syncLabel = formatHourAr(syncedAtIso || Date.now());
+  const out: TdfAlertItem[] = [];
+
+  for (const smn of smnAlerts) {
+    if (!smn.isTdf) continue;
+
+    const severity: AlertSeverity =
+      smn.level === 'rojo' || smn.level === 'naranja'
+        ? 'critical'
+        : smn.level === 'amarillo'
+        ? 'warning'
+        : 'info';
+
+    const textLower = `${smn.event} ${smn.headline} ${smn.description}`.toLowerCase();
+    const type: AlertType = textLower.includes('viento') ? 'wind' : 'weather';
+    const policy = ALERT_TTL_CONFIG[type];
+
+    const onsetMs = smn.onset ? Date.parse(smn.onset) : Date.now();
+    const createdAtMs = Number.isNaN(onsetMs) ? Date.now() : onsetMs;
+
+    const smnExpiresMs = smn.expires ? Date.parse(smn.expires) : NaN;
+    const expiresAtMs = !Number.isNaN(smnExpiresMs)
+      ? smnExpiresMs
+      : createdAtMs + (policy.hours || 6) * 3600 * 1000;
+
+    let city: TdfAlertItem['city'] = 'all';
+    if (smn.tdfCities.length === 1) {
+      const c = smn.tdfCities[0];
+      city = c === 'riogrande' ? 'rio_grande' : c === 'tolhuin' ? 'tolhuin' : 'ushuaia';
+    }
+
+    out.push({
+      id: `smn-${smn.id}`,
+      title: toSentenceCaseTitle(`${smn.levelLabel}: ${smn.event} en ${smn.areaDesc || 'Tierra del Fuego'}`),
+      description: cleanEditorialText(smn.description || smn.instruction || smn.headline),
+      severity,
+      city,
+      issuer: 'SMN Oficial',
+      syncedAt: syncLabel,
+      createdAtMs,
+      ttlMode: 'hours',
+      ttlHours: policy.hours,
+      ttlLabel: policy.label,
+      expiresAtMs,
+      type,
+      isDismissible: severity !== 'critical',
+      editorialConfirmed: true,
+      link: 'https://www.smn.gob.ar/alertas',
+    });
+  }
+
+  return out;
+}
+
+/**
+ * Convierte segmentos del endpoint unificado /api/roads con incidentes viales en alertas
+ * trazables (sin duplicar partes viales hardcodeados).
+ */
+export function mapRoadsToTdfAlerts(
+  segments: UnifiedRoadSegment[],
+  syncedAtIso?: string
+): TdfAlertItem[] {
+  const syncLabel = formatHourAr(syncedAtIso || Date.now());
+  const now = Date.now();
+  const out: TdfAlertItem[] = [];
+
+  for (const seg of segments) {
+    if (seg.severity === 'ok') continue;
+
+    const isCut = seg.severity === 'critical';
+    const type: AlertType = isCut ? 'road_cut' : 'road_caution';
+    const policy = ALERT_TTL_CONFIG[type];
+    const city: TdfAlertItem['city'] = seg.cities.length === 1 ? seg.cities[0] : 'all';
+
+    out.push({
+      id: `road-${seg.id}`,
+      title: toSentenceCaseTitle(`${seg.routeName} (${seg.segment}): ${seg.status}`),
+      description: cleanEditorialText(seg.details),
+      severity: seg.severity,
+      city,
+      issuer: seg.issuer,
+      syncedAt: formatHourAr(seg.syncedAt || syncedAtIso || now),
+      createdAtMs: now,
+      ttlMode: policy.mode,
+      ttlHours: policy.hours,
+      ttlLabel: policy.label,
+      expiresAtMs: policy.mode === 'until_update' || policy.hours === null ? null : now + policy.hours * 3600 * 1000,
+      type,
+      isDismissible: !isCut,
+      editorialConfirmed: true,
+      isMockTodo: seg.isMockTodo,
+      link: seg.officialUrl,
+    });
+  }
+
+  return out;
+}
+
+/**
+ * Separa alertas activas de alertas archivadas automáticamente por vencimiento de TTL.
+ */
+export function partitionAlertsByTtl(
+  alerts: TdfAlertItem[],
+  nowMs: number = Date.now()
+): { active: TdfAlertItem[]; archived: TdfAlertItem[] } {
+  const active: TdfAlertItem[] = [];
+  const archived: TdfAlertItem[] = [];
+
+  for (const alert of alerts) {
+    if (alert.ttlMode === 'until_update' || alert.expiresAtMs === null) {
+      active.push(alert);
+    } else if (alert.expiresAtMs > nowMs) {
+      active.push(alert);
+    } else {
+      archived.push(alert);
+    }
+  }
+
+  const severityOrder: Record<AlertSeverity, number> = { critical: 0, warning: 1, info: 2 };
+  active.sort((a, b) => {
+    if (severityOrder[a.severity] !== severityOrder[b.severity]) {
+      return severityOrder[a.severity] - severityOrder[b.severity];
+    }
+    return b.createdAtMs - a.createdAtMs;
+  });
+
+  return { active, archived };
+}
+
+/**
+ * Filtra alertas por ciudad seleccionada (o devuelve todas si city === 'all')
+ */
+export function filterAlertsByCity(alerts: TdfAlertItem[], city: TdfCity): TdfAlertItem[] {
+  if (city === 'all') return alerts;
+  return alerts.filter((a) => a.city === city || a.city === 'all');
+}
+
+/**
+ * Filtra tramos de ruta por ciudad seleccionada
+ */
+export function filterRoadsByCity(
+  segments: UnifiedRoadSegment[],
+  city: TdfCity
+): UnifiedRoadSegment[] {
+  if (city === 'all') return segments;
+  return segments.filter((s) => s.cities.includes(city) || s.cities.includes('all'));
+}
+
+/**
+ * Consolida y deduplica alertas provenientes de SMN, feeds RSS y módulo unificado de rutas
+ */
+export function collectUnifiedTdfAlerts(params: {
+  articles: Article[];
+  feedsMap: Map<string, FeedSource>;
+  smnAlerts: SmnAlert[];
+  roadSegments: UnifiedRoadSegment[];
+  syncedAtIso?: string;
+}): TdfAlertItem[] {
+  const { articles, feedsMap, smnAlerts, roadSegments, syncedAtIso } = params;
+
+  const fromSmn = mapSmnAlertsToTdfAlerts(smnAlerts, syncedAtIso);
+  const fromRoads = mapRoadsToTdfAlerts(roadSegments, syncedAtIso);
+  const fromRss: TdfAlertItem[] = [];
+
+  for (const art of articles) {
+    const sourceName = feedsMap.get(art.sourceId)?.name || art.sourceName || 'Fuente Oficial';
+    const classified = classifyIncomingAlert(art, sourceName);
+    if (classified) {
+      fromRss.push(classified);
+    }
+  }
+
+  const combined = [...fromSmn, ...fromRoads, ...fromRss];
+  const seen = new Set<string>();
+  return combined.filter((item) => {
+    const fp = `${item.severity}-${computeTextFingerprint(item.title)}`;
+    if (seen.has(fp)) return false;
+    seen.add(fp);
+    return true;
+  });
+}
+
+/**
+ * Helper retrocompatible para llamadas existentes
  */
 export function getActiveTdfAlerts(
   articles: Article[],
   feedsMap: Map<string, FeedSource>,
   selectedCity: TdfCity,
-  syncTimeLabel: string
+  _syncTimeLabel?: string,
+  smnAlerts: SmnAlert[] = [],
+  roadSegments: UnifiedRoadSegment[] = [],
+  nowMs: number = Date.now()
 ): TdfAlertItem[] {
-  const now = Date.now();
-  const currentSync = syncTimeLabel
-    ? syncTimeLabel.slice(0, 5) + ' hs'
-    : new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }) + ' hs';
-
-  // 1. Extraer alertas detectadas en vivo desde los feeds entrantes
-  const detectedAlerts: TdfAlertItem[] = [];
-  for (const art of articles) {
-    const sourceName = feedsMap.get(art.sourceId)?.name || art.sourceName || 'Fuente Oficial';
-    const classified = classifyIncomingAlert(art, sourceName);
-    if (classified && classified.expiresAtMs > now) {
-      detectedAlerts.push(classified);
-    }
-  }
-
-  // 2. Estado operativo oficial vigente (con TTL activo y segmentado por tramo/ciudad)
-  const baselineAlerts: TdfAlertItem[] = [
-    {
-      id: 'official-garibaldi-winter',
-      title: 'Calzada transitable con precaución en Paso Garibaldi; portación de cadenas y cubiertas de invierno recomendadas',
-      description: 'Sectores con humedad y baja adherencia en zona alta de montaña (RN 3 km 3000). Respetar velocidades máximas.',
-      severity: 'warning',
-      city: 'ushuaia',
-      issuer: 'Vialidad Nacional',
-      syncedAt: currentSync,
-      createdAtMs: now - 45 * 60 * 1000,
-      ttlHours: 12,
-      expiresAtMs: now + 11 * 3600 * 1000,
-      type: 'road_caution',
-      editorialConfirmed: true,
-      link: 'https://www.argentina.gob.ar/transporte/vialidad-nacional/estado-de-rutas',
-    },
-    {
-      id: 'official-rg-wind',
-      title: 'Vientos moderados a regulares del sector oeste en tramo San Sebastián – Río Grande',
-      description: 'Visibilidad normal. Precaución a vehículos de gran porte y casillas rodantes en zonas descampadas de Ruta Nacional 3.',
-      severity: 'warning',
-      city: 'rio_grande',
-      issuer: 'Defensa Civil TDF',
-      syncedAt: currentSync,
-      createdAtMs: now - 30 * 60 * 1000,
-      ttlHours: 6,
-      expiresAtMs: now + 5.5 * 3600 * 1000,
-      type: 'wind',
-      editorialConfirmed: true,
-    },
-    {
-      id: 'official-tolhuin-road',
-      title: 'Ruta Nacional 3 tramo Río Grande – Tolhuin habilitada con controles preventivos en puestos policiales',
-      description: 'Calzada despejada. Se recuerda circular con luces bajas encendidas y documentación reglamentaria.',
-      severity: 'warning',
-      city: 'tolhuin',
-      issuer: 'Vialidad Provincial',
-      syncedAt: currentSync,
-      createdAtMs: now - 40 * 60 * 1000,
-      ttlHours: 12,
-      expiresAtMs: now + 11 * 3600 * 1000,
-      type: 'road_caution',
-      editorialConfirmed: true,
-    },
-    {
-      id: 'official-ushuaia-beagle-wind',
-      title: 'Ráfagas de sector sudoeste en zona costera y Canal Beagle; precaución en navegación deportiva',
-      description: 'Defensa Civil Municipal recomienda asegurar objetos sueltos en obras y balcones. Línea de emergencias 103 activa las 24 hs.',
-      severity: 'warning',
-      city: 'ushuaia',
-      issuer: 'Defensa Civil Ushuaia',
-      syncedAt: currentSync,
-      createdAtMs: now - 25 * 60 * 1000,
-      ttlHours: 6,
-      expiresAtMs: now + 5.5 * 3600 * 1000,
-      type: 'wind',
-      editorialConfirmed: true,
-    }
-  ];
-
-  // Combinar y deduplicar por título similar
-  const allAlerts = [...detectedAlerts, ...baselineAlerts].filter((a) => a.expiresAtMs > now);
-  const seen = new Set<string>();
-  const unique = allAlerts.filter((item) => {
-    const fp = computeTextFingerprint(item.title);
-    if (seen.has(fp)) return false;
-    seen.add(fp);
-    return true;
-  });
-
-  // Filtrar por ciudad seleccionada (Geolocalización y segmentación)
-  if (selectedCity !== 'all') {
-    return unique.filter((a) => a.city === selectedCity || a.city === 'all');
-  }
-  return unique;
+  const all = collectUnifiedTdfAlerts({ articles, feedsMap, smnAlerts, roadSegments });
+  const { active } = partitionAlertsByTtl(all, nowMs);
+  return filterAlertsByCity(active, selectedCity);
 }
 
 /**
@@ -343,7 +567,6 @@ export function deduplicateAndEnrichArticles(
   const byFingerprint = new Map<string, DeduplicatedArticle>();
 
   for (const article of articles) {
-    // Regla de expiración: archivar notas con más de 30 días
     const pubMs = new Date(article.pubDate).getTime();
     if (!isNaN(pubMs) && now - pubMs > THIRTY_DAYS_MS) {
       continue;
@@ -359,7 +582,6 @@ export function deduplicateAndEnrichArticles(
       if (!existing.groupedSources.includes(sourceName)) {
         existing.groupedSources.push(sourceName);
       }
-      // Conservar miniatura si la primera no tenía
       if (!existing.thumbnail && article.thumbnail) {
         existing.thumbnail = article.thumbnail;
       }
@@ -391,10 +613,6 @@ export function deduplicateAndEnrichArticles(
   });
 }
 
-/**
- * Control de frecuencia de notificaciones push segmentadas:
- * Máximo 1 notificación cada 30 minutos para la ciudad del usuario salvo emergencia
- */
 const PUSH_COOLDOWN_MS = 30 * 60 * 1000;
 
 export function canSendSegmentedPush(city: TdfCity, alertId: string): boolean {
@@ -433,4 +651,3 @@ export function triggerSegmentedCriticalPush(alert: TdfAlertItem, userCity: TdfC
     return false;
   }
 }
-
