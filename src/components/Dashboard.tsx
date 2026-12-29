@@ -1395,6 +1395,8 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                         feedsMap={feedsMap}
                         selectedCity={selectedTdfCity}
                         activeCategory={activeCategory}
+                        availableCategories={availableCategories}
+                        onSelectCategory={handleSelectCategory}
                         activeAlerts={activeTdfAlerts}
                         infoAlerts={infoTdfAlerts}
                         archivedAlerts={archivedTdfAlerts}

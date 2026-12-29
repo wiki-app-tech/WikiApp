@@ -1,57 +1,82 @@
 'use client';
 
-import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   ChevronDown,
   ChevronUp,
-  FileText,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  MapPin,
+  Globe,
+  Newspaper,
+  LayoutGrid,
+  Cpu,
+  TrendingUp,
+  Trophy,
+  Users,
+  Briefcase,
+  Landmark,
+  Trees,
+  ShieldAlert,
+  Compass,
+  ExternalLink,
   MessageCircle,
   Send,
   Layers,
-  CheckCircle2,
   ArrowUp,
-  ExternalLink,
-  Check
 } from 'lucide-react';
 import type { Article, FeedSource } from '@/types';
 import {
+  CITY_LABELS,
   type TdfCity,
   type TdfAlertItem,
   type DeduplicatedArticle,
   deduplicateAndEnrichArticles,
   toSentenceCaseTitle,
-  cleanEditorialText
+  cleanEditorialText,
 } from '@/utils/tdfIntelligence';
 import {
   formatRelativeAge,
   shareArticleToWhatsApp,
   shareArticleToTelegram,
-  shareArticleToInstagram
 } from '@/utils/shareArticle';
 import { TdfInfoAlertCard, TdfArchivedAlertsNotice } from './TdfAlertSystem';
 
-const InstagramShareIcon = ({ className = 'w-3.5 h-3.5' }: { className?: string }) => (
-  <svg
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    className={className}
-    aria-hidden="true"
-  >
-    <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
-    <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
-    <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
-  </svg>
-);
+const CATEGORY_META: Record<
+  string,
+  { label: string; Icon: React.ComponentType<{ className?: string; strokeWidth?: number }> }
+> = {
+  all: { label: 'Todas', Icon: LayoutGrid },
+  general: { label: 'Generales', Icon: Newspaper },
+  noticias: { label: 'Locales TDF', Icon: MapPin },
+  tecnologia: { label: 'Tecnología', Icon: Cpu },
+  economia: { label: 'Economía', Icon: TrendingUp },
+  deportes: { label: 'Deportes', Icon: Trophy },
+  religion: { label: 'Sociedad', Icon: Users },
+  gremial: { label: 'Gremiales', Icon: Briefcase },
+  institucional: { label: 'Institucional', Icon: Landmark },
+  turismo: { label: 'Turismo', Icon: Trees },
+  policial: { label: 'Policiales', Icon: ShieldAlert },
+  otras: { label: 'Otras', Icon: Compass },
+};
+
+const CITY_ORDER: Array<'ushuaia' | 'rio_grande' | 'tolhuin'> = [
+  'ushuaia',
+  'rio_grande',
+  'tolhuin',
+];
+
+const LATEST_PAGE_SIZE = 10;
+const OTHER_NEWS_PAGE_SIZE = 10;
 
 interface TdfThreeTierFeedProps {
   articles: Article[];
   feedsMap: Map<string, FeedSource>;
   selectedCity: TdfCity;
   activeCategory: string;
+  availableCategories?: string[];
+  onSelectCategory?: (category: string) => void;
   activeAlerts: TdfAlertItem[];
   infoAlerts?: TdfAlertItem[];
   archivedAlerts?: TdfAlertItem[];
@@ -66,7 +91,6 @@ interface TdfThreeTierFeedProps {
 
 /**
  * Formatea fecha y hora de emisión de la noticia en formato claro y tabular
- * (ej. "29/10/2026 · 14:20 hs")
  */
 export function formatIssuedDateTime(isoString: string): string {
   try {
@@ -88,154 +112,110 @@ export function formatIssuedDateTime(isoString: string): string {
   }
 }
 
+/**
+ * Formato compacto secundario: solo hora (HH:mm) si es hoy, o edad relativa ("45m", "3h", "2d")
+ */
+function formatCompactTime(isoString: string, nowMs: number): string {
+  try {
+    const d = new Date(isoString);
+    if (isNaN(d.getTime())) return 'Reciente';
+    const diffMs = nowMs - d.getTime();
+    if (diffMs < 6 * 3600 * 1000 && diffMs >= 0) {
+      return formatRelativeAge(isoString, nowMs);
+    }
+    const nowDate = new Date(nowMs);
+    const sameDay =
+      d.getDate() === nowDate.getDate() &&
+      d.getMonth() === nowDate.getMonth() &&
+      d.getFullYear() === nowDate.getFullYear();
+    if (sameDay) {
+      return d.toLocaleTimeString('es-AR', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      });
+    }
+    return d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' });
+  } catch {
+    return 'Reciente';
+  }
+}
+
+function getCurrentTimeSlotLabel(nowMs: number): { label: string; startHour: number; endHour: number } {
+  const hour = new Date(nowMs).getHours();
+  if (hour >= 6 && hour < 12) return { label: 'Franja Mañana', startHour: 6, endHour: 12 };
+  if (hour >= 12 && hour < 19) return { label: 'Franja Tarde', startHour: 12, endHour: 19 };
+  return { label: 'Franja Noche', startHour: 19, endHour: 24 };
+}
+
+function isLocalTdfArticle(art: DeduplicatedArticle, feedsMap: Map<string, FeedSource>): boolean {
+  const feed = feedsMap.get(art.sourceId);
+  if (feed?.scope === 'provincial') return true;
+  if (feed?.scope === 'nacional' || feed?.scope === 'internacional') return false;
+  if (art.sourceScope === 'provincial') return true;
+  if (art.sourceScope === 'nacional' || art.sourceScope === 'internacional') return false;
+  const hay = `${art.sourceId} ${art.sourceName} ${art.cleanTitle}`.toLowerCase();
+  return (
+    hay.includes('tdf') ||
+    hay.includes('ushuaia') ||
+    hay.includes('río grande') ||
+    hay.includes('rio grande') ||
+    hay.includes('tolhuin') ||
+    hay.includes('fueguin') ||
+    hay.includes('findelmundo') ||
+    hay.includes('garibaldi')
+  );
+}
+
 export default function TdfThreeTierFeed({
   articles,
   feedsMap,
   selectedCity,
+  activeCategory,
+  availableCategories = [],
+  onSelectCategory,
   infoAlerts = [],
   archivedAlerts = [],
   nowMs: externalNowMs,
   onSelectArticle,
-  syncTime,
   readArticleIds,
   onMarkArticleRead,
-  showDailySummary = true,
   onScrollToTop,
 }: TdfThreeTierFeedProps) {
-  const [isDailySummaryOpen, setIsDailySummaryOpen] = useState(false);
-
-  // Estado local de artículos leídos (al ingresar a la nota completa) y escroleados
   const [localReadIds, setLocalReadIds] = useState<Set<string>>(() => new Set());
-  const [scrolledIds, setScrolledIds] = useState<Set<string>>(() => new Set());
   const [failedImages, setFailedImages] = useState<Set<string>>(() => new Set());
-  const [copiedInstagramId, setCopiedInstagramId] = useState<string | null>(null);
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [isOtherNewsOpen, setIsOtherNewsOpen] = useState<boolean>(false);
+  const [otherNewsPage, setOtherNewsPage] = useState<number>(1);
+  const [latestPage, setLatestPage] = useState<number>(1);
+  const [localTableCategory, setLocalTableCategory] = useState<string>(activeCategory || 'all');
+  const [nowMs, setNowMs] = useState<number>(() => externalNowMs ?? Date.now());
 
-  const seenInViewportRef = useRef<Set<string>>(new Set());
-  const feedContainerRef = useRef<HTMLDivElement | null>(null);
-
-  // Actualizar contadores relativos ("45m", "2h") cada minuto
   useEffect(() => {
-    const timer = setInterval(() => {
-      setNowMs(Date.now());
-    }, 60 * 1000);
-    return () => clearInterval(timer);
-  }, []);
+    setLocalTableCategory(activeCategory || 'all');
+    setLatestPage(1);
+    setOtherNewsPage(1);
+  }, [activeCategory, selectedCity]);
 
-  // Cargar historial de notas leídas y escroleadas desde localStorage
+  useEffect(() => {
+    if (externalNowMs) {
+      setNowMs(externalNowMs);
+      return;
+    }
+    const timer = setInterval(() => setNowMs(Date.now()), 60 * 1000);
+    return () => clearInterval(timer);
+  }, [externalNowMs]);
+
   useEffect(() => {
     try {
       const savedRead = localStorage.getItem('wikiapp_tdf_read_ids');
       if (savedRead) {
         const parsed = JSON.parse(savedRead);
-        if (Array.isArray(parsed)) {
-          setLocalReadIds(new Set(parsed));
-        }
-      }
-      const savedScrolled = sessionStorage.getItem('wikiapp_tdf_scrolled_ids');
-      if (savedScrolled) {
-        const parsedScrolled = JSON.parse(savedScrolled);
-        if (Array.isArray(parsedScrolled)) {
-          setScrolledIds(new Set(parsedScrolled));
-        }
+        if (Array.isArray(parsed)) setLocalReadIds(new Set(parsed));
       }
     } catch {
       // ignore storage errors
     }
   }, []);
-
-  // Deduplicación por huella de texto y ordenamiento estricto: de lo más reciente a lo más antiguo
-  const sortedArticles = useMemo(() => {
-    const deduplicated = deduplicateAndEnrichArticles(articles, feedsMap);
-
-    const filteredByCity =
-      selectedCity === 'all'
-        ? deduplicated
-        : deduplicated.filter((art) => {
-            const feed = feedsMap.get(art.sourceId);
-            const isProvincial =
-              feed?.scope === 'provincial' ||
-              art.sourceId.includes('tdf') ||
-              art.sourceId.includes('ushuaia') ||
-              art.sourceId.includes('findelmundo') ||
-              art.sourceId.includes('tolhuin') ||
-              art.sourceId.includes('radio-nacional');
-            return !isProvincial || art.detectedCity === selectedCity;
-          });
-
-    const list = filteredByCity.length > 0 ? filteredByCity : deduplicated;
-
-    return [...list].sort((a, b) => {
-      const timeA = new Date(a.pubDate).getTime() || 0;
-      const timeB = new Date(b.pubDate).getTime() || 0;
-      return timeB - timeA;
-    });
-  }, [articles, feedsMap, selectedCity]);
-
-  // Detectar scroll para aplicar el cambio de opacidad a los artículos ya escroleados
-  useEffect(() => {
-    const container = feedContainerRef.current;
-    if (!container) return;
-
-    const scrollParent =
-      (container.closest('.overflow-y-auto') as HTMLElement | null) || window;
-
-    const checkScrolledArticles = () => {
-      if (!feedContainerRef.current) return;
-      const nodes = feedContainerRef.current.querySelectorAll<HTMLElement>('[data-article-id]');
-      const newlyScrolled: string[] = [];
-
-      nodes.forEach((node) => {
-        const id = node.getAttribute('data-article-id');
-        if (!id) return;
-        const rect = node.getBoundingClientRect();
-
-        // Si el artículo está visible en pantalla, registrarlo como visto en viewport
-        if (rect.top < window.innerHeight - 60 && rect.bottom > 80) {
-          seenInViewportRef.current.add(id);
-        }
-
-        // Si ya pasó hacia arriba por el scroll (o fue visto y el usuario siguió bajando)
-        if (rect.bottom < 220 || (seenInViewportRef.current.has(id) && rect.top < 95)) {
-          newlyScrolled.push(id);
-        }
-      });
-
-      if (newlyScrolled.length > 0) {
-        setScrolledIds((prev) => {
-          let changed = false;
-          const next = new Set(prev);
-          for (const id of newlyScrolled) {
-            if (!next.has(id)) {
-              next.add(id);
-              changed = true;
-            }
-          }
-          if (changed) {
-            try {
-              sessionStorage.setItem(
-                'wikiapp_tdf_scrolled_ids',
-                JSON.stringify(Array.from(next).slice(-300))
-              );
-            } catch {
-              // ignore
-            }
-            return next;
-          }
-          return prev;
-        });
-      }
-    };
-
-    checkScrolledArticles();
-    scrollParent.addEventListener('scroll', checkScrolledArticles, { passive: true });
-    window.addEventListener('scroll', checkScrolledArticles, { passive: true });
-
-    return () => {
-      scrollParent.removeEventListener('scroll', checkScrolledArticles);
-      window.removeEventListener('scroll', checkScrolledArticles);
-    };
-  }, [sortedArticles]);
 
   const handleOpenArticle = useCallback(
     (art: DeduplicatedArticle) => {
@@ -244,229 +224,256 @@ export default function TdfThreeTierFeed({
         next.add(art.id);
         if (art.link) next.add(art.link);
         try {
-          localStorage.setItem(
-            'wikiapp_tdf_read_ids',
-            JSON.stringify(Array.from(next).slice(-500))
-          );
+          localStorage.setItem('wikiapp_tdf_read_ids', JSON.stringify(Array.from(next).slice(-500)));
         } catch {
           // ignore
         }
         return next;
       });
-      if (onMarkArticleRead) {
-        onMarkArticleRead(art.id);
-      }
+      onMarkArticleRead?.(art.id);
       onSelectArticle(art);
     },
     [onMarkArticleRead, onSelectArticle]
   );
 
   const isArticleRead = useCallback(
-    (art: DeduplicatedArticle) => {
-      return (
-        localReadIds.has(art.id) ||
-        (Boolean(art.link) && localReadIds.has(art.link)) ||
-        Boolean(readArticleIds?.has(art.id)) ||
-        (Boolean(art.link) && Boolean(readArticleIds?.has(art.link)))
-      );
-    },
+    (art: DeduplicatedArticle) =>
+      localReadIds.has(art.id) ||
+      (Boolean(art.link) && localReadIds.has(art.link)) ||
+      Boolean(readArticleIds?.has(art.id)) ||
+      (Boolean(art.link) && Boolean(readArticleIds?.has(art.link))),
     [localReadIds, readArticleIds]
   );
 
+  const deduplicatedAll = useMemo(
+    () => deduplicateAndEnrichArticles(articles, feedsMap),
+    [articles, feedsMap]
+  );
+
+  // Separar en Local TDF vs Cables Nacionales/Internacionales
+  const { featuredArticle, localByCity, otherNewsCables, timeSlot } = useMemo(() => {
+    const slot = getCurrentTimeSlotLabel(nowMs);
+    const localAll: DeduplicatedArticle[] = [];
+    const cables: DeduplicatedArticle[] = [];
+
+    for (const art of deduplicatedAll) {
+      if (isLocalTdfArticle(art, feedsMap)) {
+        if (selectedCity === 'all' || art.detectedCity === selectedCity) {
+          localAll.push(art);
+        }
+      } else {
+        cables.push(art);
+      }
+    }
+
+    // Nivel 1: 1 nota destacada por franja horaria (prioriza local TDF con imagen dentro de la franja actual)
+    const isInCurrentSlot = (art: DeduplicatedArticle) => {
+      const d = new Date(art.pubDate);
+      if (Number.isNaN(d.getTime())) return false;
+      const h = d.getHours();
+      if (slot.startHour === 19) return h >= 19 || h < 6;
+      return h >= slot.startHour && h < slot.endHour;
+    };
+
+    const poolForHero = localAll.length > 0 ? localAll : deduplicatedAll;
+    const featured =
+      poolForHero.find((a) => isInCurrentSlot(a) && Boolean(a.thumbnail) && !failedImages.has(a.id)) ||
+      poolForHero.find((a) => Boolean(a.thumbnail) && !failedImages.has(a.id)) ||
+      poolForHero[0] ||
+      null;
+
+    // Nivel 2: Local TDF agrupado por ciudad (excluyendo la destacada)
+    const grouped: Record<'ushuaia' | 'rio_grande' | 'tolhuin', DeduplicatedArticle[]> = {
+      ushuaia: [],
+      rio_grande: [],
+      tolhuin: [],
+    };
+
+    for (const art of localAll) {
+      if (featured && art.id === featured.id) continue;
+      grouped[art.detectedCity].push(art);
+    }
+
+    const filteredCables = featured ? cables.filter((c) => c.id !== featured.id) : cables;
+
+    return {
+      featuredArticle: featured,
+      localByCity: grouped,
+      otherNewsCables: filteredCables,
+      timeSlot: slot,
+    };
+  }, [deduplicatedAll, feedsMap, selectedCity, nowMs, failedImages]);
+
+  // Tabla paginada de "Últimas noticias" con filtro visible por categoría
+  const latestCategories = useMemo(() => {
+    if (availableCategories.length > 0) return availableCategories;
+    const set = new Set<string>();
+    for (const art of deduplicatedAll) {
+      const cat = feedsMap.get(art.sourceId)?.category || art.sourceCategory;
+      if (cat) set.add(cat);
+    }
+    return Array.from(set);
+  }, [availableCategories, deduplicatedAll, feedsMap]);
+
+  const latestFiltered = useMemo(() => {
+    if (localTableCategory === 'all') return deduplicatedAll;
+    return deduplicatedAll.filter((art) => {
+      const cat = feedsMap.get(art.sourceId)?.category || art.sourceCategory;
+      return cat === localTableCategory;
+    });
+  }, [deduplicatedAll, feedsMap, localTableCategory]);
+
+  const latestTotalPages = Math.max(1, Math.ceil(latestFiltered.length / LATEST_PAGE_SIZE));
+  const safeLatestPage = Math.min(latestPage, latestTotalPages);
+  const latestSlice = useMemo(() => {
+    const start = (safeLatestPage - 1) * LATEST_PAGE_SIZE;
+    return latestFiltered.slice(start, start + LATEST_PAGE_SIZE);
+  }, [latestFiltered, safeLatestPage]);
+
+  const otherTotalPages = Math.max(1, Math.ceil(otherNewsCables.length / OTHER_NEWS_PAGE_SIZE));
+  const safeOtherPage = Math.min(otherNewsPage, otherTotalPages);
+  const otherSlice = useMemo(() => {
+    const start = (safeOtherPage - 1) * OTHER_NEWS_PAGE_SIZE;
+    return otherNewsCables.slice(start, start + OTHER_NEWS_PAGE_SIZE);
+  }, [otherNewsCables, safeOtherPage]);
+
+  const visibleCities =
+    selectedCity === 'all'
+      ? CITY_ORDER.filter((c) => localByCity[c].length > 0)
+      : ([selectedCity] as Array<'ushuaia' | 'rio_grande' | 'tolhuin'>).filter(
+          (c) => localByCity[c].length > 0
+        );
+
+  const handleTableCategorySelect = (cat: string) => {
+    setLocalTableCategory(cat);
+    setLatestPage(1);
+    onSelectCategory?.(cat);
+  };
+
+  const renderCompactMeta = (art: DeduplicatedArticle) => {
+    const primarySource = art.groupedSources[0] || 'Medio TDF';
+    const compactTime = formatCompactTime(art.pubDate, nowMs);
+    return (
+      <div
+        className="flex items-center gap-1.5 text-[12px] tabular-nums min-w-0"
+        style={{ color: 'var(--color-text-secondary)' }}
+      >
+        <span className="font-semibold truncate">{primarySource}</span>
+        {art.groupedSources.length > 1 && (
+          <span
+            className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[12px] font-semibold shrink-0"
+            style={{
+              backgroundColor: 'var(--color-surface-sunken)',
+              color: 'var(--color-brand)',
+            }}
+            title={`También en: ${art.groupedSources.slice(1).join(', ')}`}
+          >
+            <Layers className="w-3 h-3" strokeWidth={1.5} />+{art.groupedSources.length - 1}
+          </span>
+        )}
+        <span aria-hidden="true">·</span>
+        <time dateTime={art.pubDate} title={formatIssuedDateTime(art.pubDate)} className="shrink-0">
+          {compactTime}
+        </time>
+      </div>
+    );
+  };
+
   return (
-    <div ref={feedContainerRef} className="space-y-4 sm:space-y-5">
+    <div className="space-y-6">
       {/* ALERTAS INFORMATIVAS (NIVEL 3 — VERDE AZULADO, TARJETA DEL FEED SIN BADGE) */}
       {infoAlerts.length > 0 && (
         <section aria-label="Avisos informativos vigentes" className="space-y-2.5">
           {infoAlerts.map((alert) => (
-            <TdfInfoAlertCard key={alert.id} alert={alert} nowMs={externalNowMs ?? nowMs} />
+            <TdfInfoAlertCard key={alert.id} alert={alert} nowMs={nowMs} />
           ))}
         </section>
       )}
 
-      {/* REGISTRO DE ALERTAS ARCHIVADAS AUTOMÁTICAMENTE POR TTL */}
+      {/* REGISTRO DE ALERTAS ARCHIVADAS POR VENCIMIENTO TTL */}
       {archivedAlerts.length > 0 && <TdfArchivedAlertsNotice archived={archivedAlerts} />}
 
-      {/* RESUMEN DEL DÍA DESPLEGABLE */}
-      {showDailySummary && sortedArticles.length > 0 && (
-        <div className="bg-surface-elevated border border-border-subtle rounded-xl overflow-hidden shadow-xs">
-          <button
-            type="button"
-            onClick={() => setIsDailySummaryOpen(!isDailySummaryOpen)}
-            className="w-full flex items-center justify-between px-3.5 py-2.5 sm:px-4 sm:py-3 text-left hover:bg-surface-sunken/60 transition-colors cursor-pointer"
-          >
+      {/* ════════════════════════════════════════════════════════════════
+          NIVEL 1 — DESTACADA (1 nota por franja horaria, imagen grande, 20-24px)
+          ════════════════════════════════════════════════════════════════ */}
+      {featuredArticle && (
+        <section aria-label="Noticia destacada de la franja horaria">
+          <div className="flex items-center justify-between gap-2 mb-2.5">
             <div className="flex items-center gap-2">
-              <FileText className="w-4 h-4 stroke-[1.5] text-[var(--color-brand)] shrink-0" />
-              <div>
-                <span className="text-[13px] sm:text-[14px] font-bold text-text-primary">
-                  Resumen del día en Tierra del Fuego
-                </span>
-                <span className="hidden sm:inline text-[12px] text-text-tertiary ml-2 tabular-nums">
-                  · Síntesis rápida de {Math.min(4, sortedArticles.length)} titulares recientes ({syncTime ? syncTime.slice(0, 5) + ' hs' : 'al día'})
-                </span>
-              </div>
+              <span
+                className="w-1.5 h-5 rounded-full"
+                style={{ backgroundColor: 'var(--color-brand)' }}
+                aria-hidden="true"
+              />
+              <h2
+                className="text-[16px] font-bold leading-[1.4]"
+                style={{ color: 'var(--color-text-primary)' }}
+              >
+                Destacada · {timeSlot.label}
+              </h2>
             </div>
-            <div className="flex items-center gap-1 text-[12px] font-semibold text-[var(--color-brand)] shrink-0">
-              <span>{isDailySummaryOpen ? 'Ocultar' : '30 seg'}</span>
-              {isDailySummaryOpen ? (
-                <ChevronUp className="w-4 h-4 stroke-[1.5]" />
-              ) : (
-                <ChevronDown className="w-4 h-4 stroke-[1.5]" />
-              )}
-            </div>
-          </button>
-
-          {isDailySummaryOpen && (
-            <div className="px-4 pb-4 pt-2 border-t border-border-subtle bg-surface-sunken/30 space-y-2.5">
-              <ul className="space-y-2">
-                {sortedArticles.slice(0, 4).map((item, idx) => {
-                  const read = isArticleRead(item);
-                  return (
-                    <li
-                      key={`summary-${item.id}`}
-                      onClick={() => handleOpenArticle(item)}
-                      className={`flex items-start gap-2.5 text-[14px] cursor-pointer group transition-opacity ${
-                        read ? 'opacity-60 hover:opacity-100' : ''
-                      }`}
-                    >
-                      <span className="w-5 h-5 rounded-full bg-[var(--color-brand)]/10 text-[var(--color-brand)] text-[12px] font-bold flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
-                        {read ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" /> : idx + 1}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <span className="font-semibold text-text-primary group-hover:text-[var(--color-brand)] transition-colors">
-                          {toSentenceCaseTitle(item.cleanTitle)}
-                        </span>
-                        <span className="text-[12px] text-text-tertiary ml-2 tabular-nums">
-                          ({item.groupedSources.join(' + ')} · {formatIssuedDateTime(item.pubDate)})
-                        </span>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* FLUJO DE TARJETAS ESTILO INOREADER (SCROLL CONTINUO DE PRINCIPIO A FIN CON TIEMPO RELATIVO "45m") */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
-        {sortedArticles.map((art) => {
-          const hasValidImage = Boolean(art.thumbnail) && !failedImages.has(art.id);
-          const isRead = isArticleRead(art);
-          const isScrolled = scrolledIds.has(art.id);
-          const isDimmed = isRead || isScrolled;
-          const issuedLabel = formatIssuedDateTime(art.pubDate);
-          const relativeAge = formatRelativeAge(art.pubDate, nowMs);
-          const primarySource = art.groupedSources[0] || 'Medio TDF';
-          const titleText = toSentenceCaseTitle(art.cleanTitle);
-          const excerptText = cleanEditorialText(art.cleanDescription || '');
-          const isIgCopied = copiedInstagramId === art.id;
-
-          const handleInstagramClick = async (e: React.MouseEvent) => {
-            e.stopPropagation();
-            const result = await shareArticleToInstagram({
-              title: titleText,
-              description: excerptText,
-              source: art.groupedSources.join(', '),
-              pubDate: art.pubDate,
-              link: art.link,
-            });
-            if (result === 'copied') {
-              setCopiedInstagramId(art.id);
-              setTimeout(() => {
-                setCopiedInstagramId((curr) => (curr === art.id ? null : curr));
-              }, 2200);
-            }
-          };
-
-          return (
-            <article
-              key={art.id}
-              data-article-id={art.id}
-              onClick={() => handleOpenArticle(art)}
-              className={`bg-surface-elevated border border-border-subtle hover:border-[var(--color-brand)]/50 rounded-xl overflow-hidden shadow-xs hover:shadow-lg cursor-pointer group flex flex-col justify-between transition-all duration-200 select-none ${
-                hasValidImage ? '' : 'min-h-[265px]'
-              } ${isDimmed ? 'opacity-65 hover:opacity-100' : 'opacity-100'}`}
+            <span
+              className="text-[12px] font-semibold tabular-nums"
+              style={{ color: 'var(--color-text-secondary)' }}
             >
-              {/* Parte superior: Imagen limpia 16:10 (si existe) + Cuerpo editorial estilo Inoreader */}
-              <div className="flex flex-col flex-1 min-h-0">
-                {hasValidImage && (
-                  <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-200 dark:bg-slate-900 shrink-0">
-                    <img
-                      src={art.thumbnail}
-                      alt={titleText}
-                      loading="lazy"
-                      decoding="async"
-                      referrerPolicy="no-referrer"
-                      onError={() => {
-                        setFailedImages((prev) => {
-                          const next = new Set(prev);
-                          next.add(art.id);
-                          return next;
-                        });
-                      }}
-                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-500"
-                    />
-                    {isRead && (
-                      <span
-                        className="absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-600/90 text-white text-[10px] font-bold shadow-sm backdrop-blur-xs"
-                        title="Nota leída"
-                      >
-                        <CheckCircle2 className="w-3 h-3 stroke-[2.4]" />
-                        <span>Leído</span>
-                      </span>
-                    )}
-                  </div>
+              {CITY_LABELS[featuredArticle.detectedCity]}
+            </span>
+          </div>
+
+          <article
+            onClick={() => handleOpenArticle(featuredArticle)}
+            className="rounded-2xl overflow-hidden border shadow-xs hover:shadow-md transition-all cursor-pointer group grid grid-cols-1 lg:grid-cols-12"
+            style={{
+              backgroundColor: 'var(--color-surface-elevated)',
+              borderColor: 'var(--color-border-subtle)',
+            }}
+          >
+            {featuredArticle.thumbnail && !failedImages.has(featuredArticle.id) && (
+              <div className="lg:col-span-7 relative aspect-[16/9] lg:aspect-auto lg:min-h-[290px] overflow-hidden bg-[var(--color-surface-sunken)]">
+                <img
+                  src={featuredArticle.thumbnail}
+                  alt={toSentenceCaseTitle(featuredArticle.cleanTitle)}
+                  loading="eager"
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  onError={() =>
+                    setFailedImages((prev) => new Set(prev).add(featuredArticle.id))
+                  }
+                  className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-500"
+                />
+              </div>
+            )}
+
+            <div
+              className={`${
+                featuredArticle.thumbnail && !failedImages.has(featuredArticle.id)
+                  ? 'lg:col-span-5'
+                  : 'lg:col-span-12'
+              } p-4 sm:p-6 flex flex-col justify-between gap-4`}
+            >
+              <div className="space-y-2.5">
+                <h3
+                  className="text-[20px] sm:text-[24px] font-bold leading-[1.35] group-hover:underline"
+                  style={{ color: 'var(--color-text-primary)' }}
+                >
+                  {toSentenceCaseTitle(featuredArticle.cleanTitle)}
+                </h3>
+
+                {featuredArticle.cleanDescription && (
+                  <p
+                    className="text-[14px] sm:text-[16px] leading-[1.5] line-clamp-4"
+                    style={{ color: 'var(--color-text-secondary)' }}
+                  >
+                    {cleanEditorialText(featuredArticle.cleanDescription)}
+                  </p>
                 )}
-
-                <div className={`p-3.5 flex flex-col flex-1 ${hasValidImage ? 'gap-1.5' : 'gap-2'}`}>
-                  <h3 className="text-[14px] font-bold text-text-primary group-hover:text-[var(--color-brand)] leading-snug line-clamp-3 transition-colors">
-                    {titleText}
-                  </h3>
-
-                  <div className="flex items-center gap-1.5 text-[11px] text-text-tertiary min-w-0">
-                    <span className="font-semibold text-text-secondary truncate">
-                      {primarySource}
-                    </span>
-                    {art.groupedSources.length > 1 && (
-                      <span
-                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-surface-sunken text-text-secondary text-[10px] font-semibold shrink-0"
-                        title={`También en: ${art.groupedSources.slice(1).join(', ')}`}
-                      >
-                        <Layers className="w-2.5 h-2.5" />+{art.groupedSources.length - 1}
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Cuando no tiene imagen, mostrar extracto limpio llenando la tarjeta al estilo Inoreader */}
-                  {!hasValidImage && excerptText && (
-                    <p className="text-[12px] text-text-secondary leading-relaxed line-clamp-5 mt-1">
-                      {excerptText}
-                    </p>
-                  )}
-                </div>
               </div>
 
-              {/* Barra inferior estilo Inoreader: tiempo transcurrido ("45m") a la izquierda + acciones compactas a la derecha */}
-              <div className="px-3.5 py-2.5 border-t border-border-subtle/70 flex items-center justify-between gap-2 bg-surface-sunken/25">
-                <div className="flex items-center gap-1.5 min-w-0 tabular-nums">
-                  {!isRead && (
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                        isScrolled ? 'bg-slate-300 dark:bg-white/25' : 'bg-[var(--color-brand)]'
-                      }`}
-                      title={isScrolled ? 'Visto en scroll' : 'Sin leer'}
-                    />
-                  )}
-                  <time
-                    dateTime={art.pubDate}
-                    title={`Publicado: ${issuedLabel}`}
-                    className="text-[11px] font-semibold text-text-tertiary truncate"
-                  >
-                    {relativeAge}
-                  </time>
-                </div>
+              <div
+                className="pt-3 border-t flex items-center justify-between gap-2"
+                style={{ borderColor: 'var(--color-border-subtle)' }}
+              >
+                {renderCompactMeta(featuredArticle)}
 
                 <div className="flex items-center gap-1 shrink-0">
                   <button
@@ -474,55 +481,398 @@ export default function TdfThreeTierFeed({
                     onClick={(e) => {
                       e.stopPropagation();
                       shareArticleToWhatsApp({
-                        title: titleText,
-                        description: excerptText,
-                        source: art.groupedSources.join(', '),
-                        pubDate: art.pubDate,
-                        link: art.link,
+                        title: toSentenceCaseTitle(featuredArticle.cleanTitle),
+                        description: featuredArticle.cleanDescription,
+                        source: featuredArticle.groupedSources.join(', '),
+                        pubDate: featuredArticle.pubDate,
+                        link: featuredArticle.link,
                       });
                     }}
-                    className="p-1.5 rounded-lg text-text-tertiary hover:text-emerald-600 hover:bg-emerald-500/10 transition-colors cursor-pointer"
-                    title="Compartir en WhatsApp"
+                    className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"
+                    style={{ color: 'var(--color-text-secondary)' }}
                     aria-label="Compartir en WhatsApp"
+                    title="Compartir en WhatsApp"
                   >
-                    <MessageCircle className="w-3.5 h-3.5 stroke-[1.8]" />
+                    <MessageCircle className="w-4 h-4" strokeWidth={1.5} />
                   </button>
-
-                  <button
-                    type="button"
-                    onClick={handleInstagramClick}
-                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                      isIgCopied
-                        ? 'text-emerald-600 bg-emerald-500/15'
-                        : 'text-text-tertiary hover:text-pink-600 hover:bg-pink-500/10'
-                    }`}
-                    title={isIgCopied ? 'Texto copiado para Instagram' : 'Compartir / copiar para Instagram'}
-                    aria-label="Compartir en Instagram"
-                  >
-                    {isIgCopied ? (
-                      <Check className="w-3.5 h-3.5 stroke-[2.2]" />
-                    ) : (
-                      <InstagramShareIcon className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       shareArticleToTelegram({
-                        title: titleText,
-                        source: art.groupedSources.join(', '),
-                        pubDate: art.pubDate,
-                        link: art.link,
+                        title: toSentenceCaseTitle(featuredArticle.cleanTitle),
+                        source: featuredArticle.groupedSources.join(', '),
+                        pubDate: featuredArticle.pubDate,
+                        link: featuredArticle.link,
                       });
                     }}
-                    className="p-1.5 rounded-lg text-text-tertiary hover:text-sky-600 hover:bg-sky-500/10 transition-colors cursor-pointer"
-                    title="Compartir en Telegram"
+                    className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"
+                    style={{ color: 'var(--color-text-secondary)' }}
                     aria-label="Compartir en Telegram"
+                    title="Compartir en Telegram"
                   >
-                    <Send className="w-3.5 h-3.5 stroke-[1.8]" />
+                    <Send className="w-4 h-4" strokeWidth={1.5} />
                   </button>
+                </div>
+              </div>
+            </div>
+          </article>
+        </section>
+      )}
+
+      {/* ════════════════════════════════════════════════════════════════
+          NIVEL 2 — LOCAL TDF (tarjetas compactas agrupadas por ciudad)
+          ════════════════════════════════════════════════════════════════ */}
+      {visibleCities.length > 0 && (
+        <section aria-label="Noticias locales de Tierra del Fuego agrupadas por ciudad" className="space-y-5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <MapPin
+                className="w-4 h-4"
+                strokeWidth={1.5}
+                style={{ color: 'var(--color-brand)' }}
+              />
+              <h2
+                className="text-[20px] font-bold leading-[1.4]"
+                style={{ color: 'var(--color-text-primary)' }}
+              >
+                Local Tierra del Fuego
+              </h2>
+            </div>
+            <span
+              className="text-[12px] font-semibold"
+              style={{ color: 'var(--color-text-secondary)' }}
+            >
+              {selectedCity === 'all' ? 'Agrupadas por ciudad' : CITY_LABELS[selectedCity]}
+            </span>
+          </div>
+
+          <div className="space-y-5">
+            {visibleCities.map((cityKey) => {
+              const cityItems = localByCity[cityKey].slice(0, selectedCity === 'all' ? 6 : 12);
+              return (
+                <div key={cityKey} className="space-y-2.5">
+                  <div
+                    className="flex items-center justify-between pb-1.5 border-b"
+                    style={{ borderColor: 'var(--color-border-subtle)' }}
+                  >
+                    <h3
+                      className="text-[16px] font-bold leading-[1.4]"
+                      style={{ color: 'var(--color-brand)' }}
+                    >
+                      {CITY_LABELS[cityKey]}
+                    </h3>
+                    <span
+                      className="text-[12px] font-semibold tabular-nums"
+                      style={{ color: 'var(--color-text-secondary)' }}
+                    >
+                      {localByCity[cityKey].length}{' '}
+                      {localByCity[cityKey].length === 1 ? 'nota' : 'notas'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {cityItems.map((art) => {
+                      const hasImg = Boolean(art.thumbnail) && !failedImages.has(art.id);
+                      const isRead = isArticleRead(art);
+                      const titleText = toSentenceCaseTitle(art.cleanTitle);
+
+                      return (
+                        <article
+                          key={art.id}
+                          onClick={() => handleOpenArticle(art)}
+                          className={`rounded-xl border p-3 flex gap-3 items-start cursor-pointer transition-colors hover:border-[var(--color-accent)] ${
+                            isRead ? 'opacity-70' : ''
+                          }`}
+                          style={{
+                            backgroundColor: 'var(--color-surface-elevated)',
+                            borderColor: 'var(--color-border-subtle)',
+                          }}
+                        >
+                          {hasImg && (
+                            <div className="w-20 h-20 rounded-lg overflow-hidden shrink-0 bg-[var(--color-surface-sunken)]">
+                              <img
+                                src={art.thumbnail}
+                                alt={titleText}
+                                loading="lazy"
+                                decoding="async"
+                                referrerPolicy="no-referrer"
+                                onError={() =>
+                                  setFailedImages((prev) => new Set(prev).add(art.id))
+                                }
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                          )}
+
+                          <div className="min-w-0 flex-1 flex flex-col justify-between gap-2">
+                            <h4
+                              className="text-[14px] font-semibold leading-[1.4] line-clamp-3"
+                              style={{ color: 'var(--color-text-primary)' }}
+                            >
+                              {titleText}
+                            </h4>
+                            {renderCompactMeta(art)}
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* ════════════════════════════════════════════════════════════════
+          NIVEL 3 — CABLES NACIONALES / INTERNACIONALES
+          Lista de solo texto, colapsada por defecto bajo "Otras noticias"
+          ════════════════════════════════════════════════════════════════ */}
+      {otherNewsCables.length > 0 && (
+        <section
+          aria-label="Otras noticias nacionales e internacionales"
+          className="rounded-xl border overflow-hidden"
+          style={{
+            backgroundColor: 'var(--color-surface-elevated)',
+            borderColor: 'var(--color-border-subtle)',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setIsOtherNewsOpen((prev) => !prev)}
+            aria-expanded={isOtherNewsOpen}
+            className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer transition-colors"
+            style={{ backgroundColor: 'var(--color-surface-elevated)' }}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Globe
+                className="w-4 h-4 shrink-0"
+                strokeWidth={1.5}
+                style={{ color: 'var(--color-brand)' }}
+              />
+              <div className="min-w-0">
+                <h2
+                  className="text-[16px] font-bold leading-[1.4]"
+                  style={{ color: 'var(--color-text-primary)' }}
+                >
+                  Otras noticias
+                </h2>
+                <p
+                  className="text-[12px] leading-[1.4]"
+                  style={{ color: 'var(--color-text-secondary)' }}
+                >
+                  Cables nacionales e internacionales · {otherNewsCables.length} notas
+                </p>
+              </div>
+            </div>
+
+            <span
+              className="inline-flex items-center gap-1 text-[12px] font-semibold shrink-0"
+              style={{ color: 'var(--color-brand)' }}
+            >
+              <span>{isOtherNewsOpen ? 'Ocultar' : 'Ver cables'}</span>
+              {isOtherNewsOpen ? (
+                <ChevronUp className="w-4 h-4" strokeWidth={1.5} />
+              ) : (
+                <ChevronDown className="w-4 h-4" strokeWidth={1.5} />
+              )}
+            </span>
+          </button>
+
+          {isOtherNewsOpen && (
+            <div
+              className="border-t divide-y"
+              style={{ borderColor: 'var(--color-border-subtle)' }}
+            >
+              <ul className="divide-y" style={{ borderColor: 'var(--color-border-subtle)' }}>
+                {otherSlice.map((art) => {
+                  const isRead = isArticleRead(art);
+                  return (
+                    <li
+                      key={art.id}
+                      onClick={() => handleOpenArticle(art)}
+                      className={`px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 cursor-pointer hover:bg-[var(--color-surface-sunken)] transition-colors ${
+                        isRead ? 'opacity-65' : ''
+                      }`}
+                    >
+                      <span
+                        className="text-[14px] font-semibold leading-[1.4] line-clamp-2"
+                        style={{ color: 'var(--color-text-primary)' }}
+                      >
+                        {toSentenceCaseTitle(art.cleanTitle)}
+                      </span>
+                      <div className="shrink-0">{renderCompactMeta(art)}</div>
+                    </li>
+                  );
+                })}
+              </ul>
+
+              {otherTotalPages > 1 && (
+                <div
+                  className="px-4 py-2.5 flex items-center justify-between gap-2 text-[12px] tabular-nums"
+                  style={{
+                    backgroundColor: 'var(--color-surface-sunken)',
+                    color: 'var(--color-text-secondary)',
+                  }}
+                >
+                  <span>
+                    Página {safeOtherPage} de {otherTotalPages}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={safeOtherPage <= 1}
+                      onClick={() => setOtherNewsPage((p) => Math.max(1, p - 1))}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-semibold disabled:opacity-40 cursor-pointer"
+                      style={{
+                        backgroundColor: 'var(--color-surface-elevated)',
+                        borderColor: 'var(--color-border-subtle)',
+                        color: 'var(--color-text-primary)',
+                      }}
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
+                      <span>Anterior</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={safeOtherPage >= otherTotalPages}
+                      onClick={() => setOtherNewsPage((p) => Math.min(otherTotalPages, p + 1))}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-semibold disabled:opacity-40 cursor-pointer"
+                      style={{
+                        backgroundColor: 'var(--color-surface-elevated)',
+                        borderColor: 'var(--color-border-subtle)',
+                        color: 'var(--color-text-primary)',
+                      }}
+                    >
+                      <span>Siguiente</span>
+                      <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ════════════════════════════════════════════════════════════════
+          TABLA PAGINADA DE "ÚLTIMAS NOTICIAS" CON FILTRO VISIBLE POR CATEGORÍA
+          ════════════════════════════════════════════════════════════════ */}
+      <section
+        aria-label="Tabla paginada de últimas noticias"
+        className="rounded-xl border overflow-hidden"
+        style={{
+          backgroundColor: 'var(--color-surface-elevated)',
+          borderColor: 'var(--color-border-subtle)',
+        }}
+      >
+        <div
+          className="px-4 py-3.5 border-b space-y-3"
+          style={{ borderColor: 'var(--color-border-subtle)' }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Clock
+                className="w-4 h-4"
+                strokeWidth={1.5}
+                style={{ color: 'var(--color-brand)' }}
+              />
+              <h2
+                className="text-[16px] sm:text-[20px] font-bold leading-[1.4]"
+                style={{ color: 'var(--color-text-primary)' }}
+              >
+                Últimas noticias
+              </h2>
+            </div>
+
+            <span
+              className="text-[12px] font-semibold tabular-nums"
+              style={{ color: 'var(--color-text-secondary)' }}
+            >
+              {latestFiltered.length === 0
+                ? 'Sin resultados'
+                : `Mostrando ${(safeLatestPage - 1) * LATEST_PAGE_SIZE + 1}–${Math.min(
+                    safeLatestPage * LATEST_PAGE_SIZE,
+                    latestFiltered.length
+                  )} de ${latestFiltered.length}`}
+            </span>
+          </div>
+
+          {/* Filtro visible por categoría con íconos lineales (sin emojis) */}
+          <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-hide pb-0.5">
+            {['all', ...latestCategories].map((cat) => {
+              const meta = CATEGORY_META[cat] || { label: cat, Icon: Compass };
+              const Icon = meta.Icon;
+              const isSelected = localTableCategory === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => handleTableCategorySelect(cat)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] font-semibold whitespace-nowrap border transition-colors cursor-pointer shrink-0"
+                  style={
+                    isSelected
+                      ? {
+                          backgroundColor: 'var(--color-brand)',
+                          color: 'var(--color-text-on-brand)',
+                          borderColor: 'var(--color-brand)',
+                        }
+                      : {
+                          backgroundColor: 'var(--color-surface-sunken)',
+                          color: 'var(--color-text-secondary)',
+                          borderColor: 'var(--color-border-subtle)',
+                        }
+                  }
+                >
+                  <Icon className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  <span>{meta.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {latestSlice.length === 0 ? (
+          <div
+            className="px-4 py-8 text-center text-[14px]"
+            style={{ color: 'var(--color-text-secondary)' }}
+          >
+            No hay noticias disponibles en esta categoría por el momento.
+          </div>
+        ) : (
+          <div className="divide-y" style={{ borderColor: 'var(--color-border-subtle)' }}>
+            {latestSlice.map((art) => {
+              const isRead = isArticleRead(art);
+              const catKey = feedsMap.get(art.sourceId)?.category || art.sourceCategory || 'general';
+              const catLabel = (CATEGORY_META[catKey] || { label: catKey }).label;
+
+              return (
+                <div
+                  key={`latest-${art.id}`}
+                  onClick={() => handleOpenArticle(art)}
+                  className={`px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 cursor-pointer hover:bg-[var(--color-surface-sunken)] transition-colors ${
+                    isRead ? 'opacity-65' : ''
+                  }`}
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <h3
+                      className="text-[14px] font-semibold leading-[1.4] line-clamp-2"
+                      style={{ color: 'var(--color-text-primary)' }}
+                    >
+                      {toSentenceCaseTitle(art.cleanTitle)}
+                    </h3>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      {renderCompactMeta(art)}
+                      <span
+                        className="text-[12px]"
+                        style={{ color: 'var(--color-text-secondary)' }}
+                      >
+                        · {catLabel}
+                      </span>
+                    </div>
+                  </div>
 
                   {art.link && (
                     <a
@@ -530,32 +880,81 @@ export default function TdfThreeTierFeed({
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={(e) => e.stopPropagation()}
-                      className="p-1.5 rounded-lg text-text-tertiary hover:text-[var(--color-brand)] hover:bg-surface-sunken transition-colors"
-                      title="Abrir en sitio original"
-                      aria-label="Abrir en sitio original"
+                      className="inline-flex items-center gap-1 text-[12px] font-semibold shrink-0 hover:underline self-start sm:self-center"
+                      style={{ color: 'var(--color-brand)' }}
+                      aria-label="Abrir nota original"
                     >
-                      <ExternalLink className="w-3.5 h-3.5 stroke-[1.8]" />
+                      <span className="hidden md:inline">Fuente</span>
+                      <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
                     </a>
                   )}
                 </div>
-              </div>
-            </article>
-          );
-        })}
-      </div>
+              );
+            })}
+          </div>
+        )}
 
-      {/* Pie del scroll con contador y botón fijo para volver al inicio */}
-      {sortedArticles.length > 0 && onScrollToTop && (
-        <div className="flex flex-col items-center justify-center gap-3 pt-6 pb-4 mt-4 border-t border-border-subtle/80">
-          <span className="text-[11px] font-semibold uppercase tracking-widest text-text-tertiary tabular-nums">
-            Fin del feed · {sortedArticles.length} notas mostradas
-          </span>
+        {/* Controles de paginación */}
+        {latestTotalPages > 1 && (
+          <div
+            className="px-4 py-3 border-t flex flex-wrap items-center justify-between gap-2 text-[12px] tabular-nums"
+            style={{
+              backgroundColor: 'var(--color-surface-sunken)',
+              borderColor: 'var(--color-border-subtle)',
+              color: 'var(--color-text-secondary)',
+            }}
+          >
+            <span className="font-semibold">
+              Página {safeLatestPage} de {latestTotalPages}
+            </span>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safeLatestPage <= 1}
+                onClick={() => setLatestPage((p) => Math.max(1, p - 1))}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border font-semibold disabled:opacity-40 cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--color-surface-elevated)',
+                  borderColor: 'var(--color-border-subtle)',
+                  color: 'var(--color-text-primary)',
+                }}
+              >
+                <ChevronLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <span>Anterior</span>
+              </button>
+              <button
+                type="button"
+                disabled={safeLatestPage >= latestTotalPages}
+                onClick={() => setLatestPage((p) => Math.min(latestTotalPages, p + 1))}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border font-semibold disabled:opacity-40 cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--color-brand)',
+                  borderColor: 'var(--color-brand)',
+                  color: 'var(--color-text-on-brand)',
+                }}
+              >
+                <span>Siguiente</span>
+                <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {onScrollToTop && deduplicatedAll.length > 0 && (
+        <div className="flex justify-center pt-2">
           <button
             type="button"
             onClick={onScrollToTop}
-            className="inline-flex items-center gap-2 px-5 py-2.5 bg-[var(--color-brand)] hover:bg-[var(--color-brand-hover)] text-white rounded-full text-xs font-bold uppercase tracking-wider shadow-md hover:shadow-lg transition-all active:scale-95 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-[12px] font-semibold border transition-colors cursor-pointer"
+            style={{
+              backgroundColor: 'var(--color-surface-elevated)',
+              borderColor: 'var(--color-border-subtle)',
+              color: 'var(--color-brand)',
+            }}
           >
-            <ArrowUp className="w-4 h-4" />
+            <ArrowUp className="w-3.5 h-3.5" strokeWidth={1.5} />
             <span>Volver al inicio</span>
           </button>
         </div>
