@@ -7,13 +7,13 @@ import type { FeedSource } from '@/types';
 const Dashboard = dynamic(() => import('./Dashboard'), {
   ssr: false,
   loading: () => (
-    <div className="min-h-screen w-full flex flex-col items-center justify-center bg-slate-50 dark:bg-[#0a0c10] text-slate-700 dark:text-slate-200 gap-4 p-6">
-      <div className="w-10 h-10 rounded-full border-3 border-[#0f4c81] border-t-transparent animate-spin" />
+    <div className="min-h-screen w-full flex flex-col items-center justify-center bg-[var(--color-bg)] text-[var(--color-text-primary)] gap-4 p-6">
+      <div className="w-10 h-10 rounded-full border-3 border-[var(--color-brand)] border-t-transparent animate-spin" />
       <div className="text-center">
-        <p className="text-sm font-black uppercase tracking-widest text-[#0f4c81] dark:text-sky-400">
-          WikiApp TDF
+        <p className="text-sm font-bold tracking-tight text-[var(--color-brand)]">
+          WikiApp TDF — Información al día
         </p>
-        <p className="text-xs text-slate-500 mt-1">Cargando información al día...</p>
+        <p className="text-xs text-[var(--color-text-secondary)] mt-1">Cargando estado de rutas, alertas y noticias...</p>
       </div>
     </div>
   ),

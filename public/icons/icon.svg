@@ -1,13 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="512" height="512" fill="none">
-  <rect width="32" height="32" rx="7" fill="#0f4c81" />
-  <!-- Ondas de señal / alerta del Fin del Mundo (trazo monolineal 1.5px) -->
-  <path d="M9.5 7.5C7.8 9.2 7.8 12 9.5 13.7" stroke="#38bdf8" stroke-width="1.5" stroke-linecap="round" />
-  <path d="M6.8 5.2C3.8 8.2 3.8 13 6.8 16" stroke="#38bdf8" stroke-width="1.5" stroke-linecap="round" opacity="0.75" />
-  <path d="M22.5 7.5C24.2 9.2 24.2 12 22.5 13.7" stroke="#38bdf8" stroke-width="1.5" stroke-linecap="round" />
-  <path d="M25.2 5.2C28.2 8.2 28.2 13 25.2 16" stroke="#38bdf8" stroke-width="1.5" stroke-linecap="round" opacity="0.75" />
-  <!-- Faro / Brújula Austral en trazo monolineal 1.5px -->
-  <circle cx="16" cy="10.5" r="2.2" stroke="#ffffff" stroke-width="1.5" />
-  <path d="M13.5 13L11.5 25.5H20.5L18.5 13" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-  <path d="M12.5 18.5H19.5" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" />
-  <path d="M9 25.5H23" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none">
+  <rect width="32" height="32" rx="7" fill="#1B4965" />
+  <!-- Señal de alerta / ondas del faro austral (trazo monolineal 1.5px) -->
+  <path d="M9.5 7.5C7.8 9.2 7.8 12 9.5 13.7" stroke="#5FA8D3" stroke-width="1.5" stroke-linecap="round" />
+  <path d="M6.8 5.2C3.8 8.2 3.8 13 6.8 16" stroke="#5FA8D3" stroke-width="1.5" stroke-linecap="round" opacity="0.8" />
+  <path d="M22.5 7.5C24.2 9.2 24.2 12 22.5 13.7" stroke="#5FA8D3" stroke-width="1.5" stroke-linecap="round" />
+  <path d="M25.2 5.2C28.2 8.2 28.2 13 25.2 16" stroke="#5FA8D3" stroke-width="1.5" stroke-linecap="round" opacity="0.8" />
+  <!-- Faro / Brújula austral (trazo monolineal 1.5px) -->
+  <circle cx="16" cy="10.5" r="2.2" stroke="#FAFAF8" stroke-width="1.5" />
+  <path d="M13.5 13L11.5 25.5H20.5L18.5 13" stroke="#FAFAF8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M12.5 18.5H19.5" stroke="#FAFAF8" stroke-width="1.5" stroke-linecap="round" />
+  <path d="M9 25.5H23" stroke="#FAFAF8" stroke-width="1.5" stroke-linecap="round" />
 </svg>
