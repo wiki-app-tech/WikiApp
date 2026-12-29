@@ -1,43 +1,46 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
 import {
   ExternalLink,
   Check,
-  Sparkles,
   RefreshCw,
-  Radio,
   MessageCircle,
   Send,
   X,
   ArrowRight,
-  Share2
+  Share2,
+  ChevronLeft,
+  ChevronRight,
+  Users,
 } from 'lucide-react';
 import type { Article, SocialPlatform } from '@/types';
 import {
   formatRelativeAge,
   shareArticleToWhatsApp,
   shareArticleToTelegram,
-  shareArticleToInstagram
+  shareArticleToInstagram,
 } from '@/utils/shareArticle';
+import { cleanEditorialText, toSentenceCaseTitle } from '@/utils/tdfIntelligence';
 import { formatIssuedDateTime } from './TdfThreeTierFeed';
 import { PlatformBadgeIcon, resolveArticlePlatform } from './InstagramFeed';
 
-const HOME_PLATFORM_LABELS: Record<SocialPlatform, { label: string; badgeClass: string }> = {
-  instagram: { label: 'Instagram', badgeClass: 'bg-rose-600/90 text-white' },
-  youtube: { label: 'YouTube', badgeClass: 'bg-red-600/90 text-white' },
-  telegram: { label: 'Telegram', badgeClass: 'bg-sky-600/90 text-white' },
-  bluesky: { label: 'Bluesky', badgeClass: 'bg-blue-600/90 text-white' },
-  oficiales: { label: 'Oficial TDF', badgeClass: 'bg-[#0f4c81]/95 text-white' },
+const PLATFORM_LABELS: Record<SocialPlatform, string> = {
+  instagram: 'Instagram',
+  youtube: 'YouTube',
+  telegram: 'Telegram',
+  bluesky: 'Bluesky',
+  oficiales: 'Oficial TDF',
 };
 
-export const InstagramIcon = ({ className = 'w-5 h-5' }: { className?: string }) => (
+const SOCIAL_PAGE_SIZE = 8;
+
+export const InstagramIcon = ({ className = 'w-4 h-4' }: { className?: string }) => (
   <svg
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    strokeWidth="2"
+    strokeWidth="1.5"
     strokeLinecap="round"
     strokeLinejoin="round"
     className={className}
@@ -55,6 +58,10 @@ interface HomeInstagramSectionProps {
   onArticlesSynced?: (socialArticles: Article[]) => void;
 }
 
+/**
+ * Módulo único de redes sociales fueguinas con pestañas por cuenta.
+ * Sin slider automático (autoplay desactivado por defecto) y sin ruido de hashtags.
+ */
 export default function HomeInstagramSection({
   articles,
   onViewFullFeed,
@@ -62,10 +69,10 @@ export default function HomeInstagramSection({
 }: HomeInstagramSectionProps) {
   const [liveArticles, setLiveArticles] = useState<Article[]>(articles);
   const [selectedAccount, setSelectedAccount] = useState<string>('all');
+  const [page, setPage] = useState<number>(1);
   const [copiedIgId, setCopiedIgId] = useState<string | null>(null);
   const [failedImages, setFailedImages] = useState<Set<string>>(() => new Set());
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
-  const [liveToast, setLiveToast] = useState<string | null>(null);
   const [expandedArticle, setExpandedArticle] = useState<Article | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
@@ -81,6 +88,10 @@ export default function HomeInstagramSection({
   }, [articles]);
 
   useEffect(() => {
+    setPage(1);
+  }, [selectedAccount]);
+
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setExpandedArticle(null);
     };
@@ -88,7 +99,7 @@ export default function HomeInstagramSection({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const syncInstagramFeed = useCallback(
+  const syncSocialFeed = useCallback(
     async (silent = true, force = false) => {
       if (!silent) setIsRefreshing(true);
       try {
@@ -115,37 +126,16 @@ export default function HomeInstagramSection({
         );
         if (freshList.length > 0) {
           setLiveArticles((prev) => {
-            const prevIgIds = new Set(
-              prev
-                .filter(
-                  (a) =>
-                    Boolean(a.socialPlatform) ||
-                    a.sourceType === 'instagram' ||
-                    a.sourceId?.startsWith('instagram-') ||
-                    a.id?.startsWith('ig-')
-                )
-                .map((a) => a.id)
-            );
-            const hasNew = freshList.some((a: Article) => !prevIgIds.has(a.id));
-            if (hasNew && silent && prevIgIds.size > 0) {
-              setLiveToast('Nueva publicación sincronizada automáticamente');
-              setTimeout(() => setLiveToast(null), 3200);
-            } else if (!silent) {
-              setLiveToast('Publicaciones actualizadas en vivo');
-              setTimeout(() => setLiveToast(null), 2600);
-            }
-            const nonIg = prev.filter(
+            const nonSocial = prev.filter(
               (a) =>
                 !a.socialPlatform &&
                 a.sourceType !== 'instagram' &&
                 !a.sourceId?.startsWith('instagram-') &&
                 !a.id?.startsWith('ig-')
             );
-            return [...freshList, ...nonIg];
+            return [...freshList, ...nonSocial];
           });
-          if (onArticlesSynced) {
-            onArticlesSynced(freshList);
-          }
+          onArticlesSynced?.(freshList);
         }
       } catch (err) {
         console.warn('Home social sync warning:', err);
@@ -157,33 +147,13 @@ export default function HomeInstagramSection({
   );
 
   useEffect(() => {
-    syncInstagramFeed(true, false);
-  }, [syncInstagramFeed]);
+    syncSocialFeed(true, false);
+  }, [syncSocialFeed]);
 
-  useEffect(() => {
-    const timer = setInterval(() => {
-      syncInstagramFeed(true, false);
-    }, 30 * 1000);
-
-    const handleVisibility = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        syncInstagramFeed(true, true);
-      }
-    };
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', handleVisibility);
-    }
-    return () => {
-      clearInterval(timer);
-      if (typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', handleVisibility);
-      }
-    };
-  }, [syncInstagramFeed]);
-
-  const instagramArticles = useMemo(() => {
+  const socialArticles = useMemo(() => {
     const list = liveArticles.filter(
       (a) =>
+        Boolean(a.socialPlatform) ||
         a.sourceType === 'instagram' ||
         (a.sourceId && a.sourceId.startsWith('instagram-')) ||
         a.id?.startsWith('ig-')
@@ -193,32 +163,44 @@ export default function HomeInstagramSection({
 
   const accounts = useMemo(() => {
     const accMap = new Map<string, { id: string; name: string; username: string; count: number }>();
-    instagramArticles.forEach((art) => {
-      const uname = art.username || art.sourceId.replace('instagram-', '');
+    socialArticles.forEach((art) => {
+      const uname = art.username || art.sourceId.replace(/^instagram-(?:yt-|tg-|bsky-)?/, '');
       if (!accMap.has(uname)) {
-        accMap.set(uname, { id: art.sourceId, name: art.sourceName, username: uname, count: 1 });
+        accMap.set(uname, {
+          id: art.sourceId,
+          name: cleanEditorialText(art.sourceName) || `@${uname}`,
+          username: uname,
+          count: 1,
+        });
       } else {
         accMap.get(uname)!.count += 1;
       }
     });
     return Array.from(accMap.values());
-  }, [instagramArticles]);
+  }, [socialArticles]);
 
   const filteredArticles = useMemo(() => {
-    if (selectedAccount === 'all') return instagramArticles;
-    return instagramArticles.filter((art) => {
-      const uname = art.username || art.sourceId.replace('instagram-', '');
+    if (selectedAccount === 'all') return socialArticles;
+    return socialArticles.filter((art) => {
+      const uname = art.username || art.sourceId.replace(/^instagram-(?:yt-|tg-|bsky-)?/, '');
       return uname.toLowerCase() === selectedAccount.toLowerCase();
     });
-  }, [instagramArticles, selectedAccount]);
+  }, [socialArticles, selectedAccount]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredArticles.length / SOCIAL_PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pageItems = useMemo(() => {
+    const start = (safePage - 1) * SOCIAL_PAGE_SIZE;
+    return filteredArticles.slice(start, start + SOCIAL_PAGE_SIZE);
+  }, [filteredArticles, safePage]);
 
   const handleInstagramShare = async (art: Article, e: React.MouseEvent) => {
     e.stopPropagation();
-    const username = art.username || art.sourceId.replace('instagram-', '');
+    const username = art.username || art.sourceId.replace(/^instagram-(?:yt-|tg-|bsky-)?/, '');
     const postUrl = art.link || `https://www.instagram.com/${username}`;
     const res = await shareArticleToInstagram({
-      title: art.title,
-      description: art.description,
+      title: toSentenceCaseTitle(art.title),
+      description: cleanEditorialText(art.description || ''),
       source: `${art.sourceName} (@${username})`,
       pubDate: art.pubDate,
       link: postUrl,
@@ -229,46 +211,44 @@ export default function HomeInstagramSection({
     }
   };
 
-  if (instagramArticles.length === 0) {
+  if (socialArticles.length === 0) {
     return null;
   }
 
   return (
-    <section className="w-full bg-surface-elevated border border-border-subtle rounded-2xl p-4 sm:p-6 shadow-xs space-y-4 relative overflow-hidden">
-      <AnimatePresence>
-        {liveToast && (
-          <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            className="absolute top-3 right-3 z-30 bg-[#0f4c81] text-white text-[11px] font-bold px-3.5 py-1.5 rounded-full shadow-lg flex items-center gap-1.5"
-          >
-            <Radio className="w-3.5 h-3.5 animate-pulse" />
-            <span>{liveToast}</span>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* HEADER */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border-subtle">
+    <section
+      aria-label="Redes sociales de cuentas fueguinas"
+      className="w-full rounded-2xl border p-4 sm:p-5 shadow-xs space-y-4"
+      style={{
+        backgroundColor: 'var(--color-surface-elevated)',
+        borderColor: 'var(--color-border-subtle)',
+      }}
+    >
+      {/* Cabecera */}
+      <div
+        className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b"
+        style={{ borderColor: 'var(--color-border-subtle)' }}
+      >
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-[#0f4c81] via-indigo-500 to-sky-500 p-[2px] shrink-0">
-            <div className="w-full h-full bg-surface-elevated rounded-[10px] flex items-center justify-center">
-              <Share2 className="w-5 h-5 text-indigo-600" />
-            </div>
+          <div
+            className="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0"
+            style={{
+              backgroundColor: 'var(--color-surface-sunken)',
+              borderColor: 'var(--color-border-subtle)',
+              color: 'var(--color-brand)',
+            }}
+          >
+            <Share2 className="w-4 h-4" strokeWidth={1.5} />
           </div>
           <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-base sm:text-lg font-black text-text-primary tracking-tight">
-                Redes Sociales & Cuentas Públicas
-              </h2>
-              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                En vivo ({filteredArticles.length})
-              </span>
-            </div>
-            <p className="text-xs text-text-secondary">
-              Instagram · YouTube · Telegram · Bluesky · Cuentas Oficiales de Tierra del Fuego en vivo.
+            <h2
+              className="text-[16px] sm:text-[20px] font-bold leading-[1.35]"
+              style={{ color: 'var(--color-text-primary)' }}
+            >
+              Redes Sociales TDF
+            </h2>
+            <p className="text-[12px]" style={{ color: 'var(--color-text-secondary)' }}>
+              Seleccioná una cuenta para ver sus publicaciones recientes (navegación manual)
             </p>
           </div>
         </div>
@@ -276,38 +256,66 @@ export default function HomeInstagramSection({
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => syncInstagramFeed(false, true)}
+            onClick={() => syncSocialFeed(false, true)}
             disabled={isRefreshing}
-            className="p-2 rounded-xl border border-border-subtle bg-surface-sunken/60 hover:bg-surface-sunken text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
+            className="p-2 rounded-xl border transition-colors cursor-pointer"
+            style={{
+              backgroundColor: 'var(--color-surface-sunken)',
+              borderColor: 'var(--color-border-subtle)',
+              color: 'var(--color-brand)',
+            }}
             title="Sincronizar publicaciones ahora"
+            aria-label="Sincronizar publicaciones"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <RefreshCw
+              className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`}
+              strokeWidth={1.5}
+            />
           </button>
 
           <button
             type="button"
             onClick={onViewFullFeed}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#0f4c81] hover:bg-[#0c3b66] text-white transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-semibold transition-colors cursor-pointer"
+            style={{
+              backgroundColor: 'var(--color-brand)',
+              color: 'var(--color-text-on-brand)',
+            }}
           >
-            <span>Ver sección completa</span>
-            <ArrowRight className="w-3.5 h-3.5" />
+            <span>Ver todas</span>
+            <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.5} />
           </button>
         </div>
       </div>
 
-      {/* CHIPS DE CUENTAS */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-hide">
+      {/* Pestañas por cuenta (role="tablist") */}
+      <div
+        role="tablist"
+        aria-label="Cuentas de redes sociales"
+        className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-hide"
+      >
         <button
           type="button"
+          role="tab"
+          aria-selected={selectedAccount === 'all'}
           onClick={() => setSelectedAccount('all')}
-          className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all flex items-center gap-1.5 cursor-pointer ${
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-semibold whitespace-nowrap border transition-colors cursor-pointer shrink-0"
+          style={
             selectedAccount === 'all'
-              ? 'bg-[#0f4c81] text-white'
-              : 'bg-surface-sunken/70 text-text-secondary hover:text-text-primary border border-border-subtle'
-          }`}
+              ? {
+                  backgroundColor: 'var(--color-brand)',
+                  color: 'var(--color-text-on-brand)',
+                  borderColor: 'var(--color-brand)',
+                }
+              : {
+                  backgroundColor: 'var(--color-surface-sunken)',
+                  color: 'var(--color-text-secondary)',
+                  borderColor: 'var(--color-border-subtle)',
+                }
+          }
         >
-          <Sparkles className="w-3 h-3" />
-          <span>Todas ({instagramArticles.length})</span>
+          <Users className="w-3.5 h-3.5" strokeWidth={1.5} />
+          <span>Todas ({socialArticles.length})</span>
         </button>
 
         {accounts.map((acc) => {
@@ -316,137 +324,162 @@ export default function HomeInstagramSection({
             <button
               key={acc.username}
               type="button"
+              role="tab"
+              aria-selected={isActive}
               onClick={() => setSelectedAccount(acc.username)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all flex items-center gap-1.5 border cursor-pointer ${
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-semibold whitespace-nowrap border transition-colors cursor-pointer shrink-0"
+              style={
                 isActive
-                  ? 'bg-rose-500/10 border-rose-500/40 text-rose-600 dark:text-rose-400'
-                  : 'bg-surface-sunken/50 border-border-subtle text-text-secondary hover:text-text-primary'
-              }`}
+                  ? {
+                      backgroundColor: 'var(--color-brand)',
+                      color: 'var(--color-text-on-brand)',
+                      borderColor: 'var(--color-brand)',
+                    }
+                  : {
+                      backgroundColor: 'var(--color-surface-sunken)',
+                      color: 'var(--color-text-secondary)',
+                      borderColor: 'var(--color-border-subtle)',
+                    }
+              }
             >
               <span>@{acc.username}</span>
-              <span className="text-[10px] opacity-70 tabular-nums">({acc.count})</span>
+              <span className="opacity-75 tabular-nums">({acc.count})</span>
             </button>
           );
         })}
       </div>
 
-      {/* GRILLA VERTICAL ESTILO INOREADER (SIN SLIDER HORIZONTAL) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-        {filteredArticles.slice(0, 12).map((art) => {
+      {/* Grilla limpia por pestaña (sin autoplay ni slider automático) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        {pageItems.map((art) => {
           const platform = resolveArticlePlatform(art);
-          const pMeta = HOME_PLATFORM_LABELS[platform];
-          const username = art.username || art.sourceId?.replace(/^instagram-(?:yt-|tg-|bsky-)?/, '') || 'instagram';
+          const username =
+            art.username || art.sourceId?.replace(/^instagram-(?:yt-|tg-|bsky-)?/, '') || 'tdf';
           const postUrl = art.link || `https://www.instagram.com/${username}`;
           const hasValidImage = Boolean(art.thumbnail) && !failedImages.has(art.id);
           const relativeAge = formatRelativeAge(art.pubDate, nowMs);
           const issuedLabel = formatIssuedDateTime(art.pubDate);
+          const cleanTitle = toSentenceCaseTitle(art.title);
+          const cleanDesc = cleanEditorialText(art.description || '');
           const isIgCopied = copiedIgId === art.id;
 
           return (
             <article
               key={art.id}
               onClick={() => setExpandedArticle(art)}
-              className="bg-surface-primary/60 dark:bg-[#12141a] border border-border-subtle hover:border-[#0f4c81]/50 rounded-xl overflow-hidden shadow-xs hover:shadow-md cursor-pointer group flex flex-col justify-between transition-all"
+              className="rounded-xl border overflow-hidden hover:border-[var(--color-accent)] cursor-pointer group flex flex-col justify-between transition-colors"
+              style={{
+                backgroundColor: 'var(--color-bg)',
+                borderColor: 'var(--color-border-subtle)',
+              }}
             >
               <div className="flex flex-col flex-1">
                 {hasValidImage && (
-                  <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-200 dark:bg-slate-900">
+                  <div className="relative aspect-[16/10] w-full overflow-hidden bg-[var(--color-surface-sunken)]">
                     <img
                       src={art.thumbnail}
-                      alt={art.title}
+                      alt={cleanTitle}
                       loading="lazy"
                       referrerPolicy="no-referrer"
-                      onError={() => {
-                        setFailedImages((prev) => {
-                          const next = new Set(prev);
-                          next.add(art.id);
-                          return next;
-                        });
-                      }}
+                      onError={() =>
+                        setFailedImages((prev) => new Set(prev).add(art.id))
+                      }
                       className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-500"
                     />
-                    <span
-                      className={`absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider shadow-xs ${pMeta.badgeClass}`}
-                    >
-                      <PlatformBadgeIcon platform={platform} className="w-2.5 h-2.5" />
-                      <span>{pMeta.label}</span>
-                    </span>
                   </div>
                 )}
 
-                <div className="p-3.5 flex flex-col flex-1 gap-1.5">
-                  {!hasValidImage && (
-                    <span
-                      className={`self-start inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${pMeta.badgeClass}`}
-                    >
-                      <PlatformBadgeIcon platform={platform} className="w-2.5 h-2.5" />
-                      <span>{pMeta.label}</span>
-                    </span>
-                  )}
-                  <h3 className="text-[13px] font-bold text-text-primary group-hover:text-[#0f4c81] dark:group-hover:text-sky-400 leading-snug line-clamp-3 transition-colors">
-                    {art.title}
+                <div className="p-3 flex flex-col flex-1 gap-1.5">
+                  <h3
+                    className="text-[14px] font-semibold leading-[1.4] line-clamp-3 group-hover:underline"
+                    style={{ color: 'var(--color-text-primary)' }}
+                  >
+                    {cleanTitle}
                   </h3>
-                  <div className="flex items-center gap-1.5 text-[11px] text-text-tertiary min-w-0">
-                    <span className="font-semibold text-text-secondary truncate">{art.sourceName}</span>
-                    <span className="text-[10px] font-mono text-rose-500/90 truncate">@{username}</span>
-                  </div>
+                  {!hasValidImage && cleanDesc && cleanDesc !== cleanTitle && (
+                    <p
+                      className="text-[12px] leading-[1.45] line-clamp-3"
+                      style={{ color: 'var(--color-text-secondary)' }}
+                    >
+                      {cleanDesc}
+                    </p>
+                  )}
                 </div>
               </div>
 
-              <div className="px-3.5 py-2 border-t border-border-subtle/70 flex items-center justify-between gap-2 bg-surface-sunken/25">
-                <time
-                  dateTime={art.pubDate}
-                  title={`Publicado: ${issuedLabel}`}
-                  className="text-[11px] font-semibold text-text-tertiary tabular-nums"
+              <div
+                className="px-3 py-2 border-t flex items-center justify-between gap-2"
+                style={{
+                  borderColor: 'var(--color-border-subtle)',
+                  backgroundColor: 'var(--color-surface-elevated)',
+                }}
+              >
+                <div
+                  className="flex items-center gap-1.5 text-[12px] tabular-nums min-w-0"
+                  style={{ color: 'var(--color-text-secondary)' }}
+                  title={`${PLATFORM_LABELS[platform]} · ${issuedLabel}`}
                 >
-                  {relativeAge}
-                </time>
+                  <PlatformBadgeIcon platform={platform} className="w-3.5 h-3.5 shrink-0" />
+                  <span className="font-semibold truncate">@{username}</span>
+                  <span>·</span>
+                  <time dateTime={art.pubDate} className="shrink-0">
+                    {relativeAge}
+                  </time>
+                </div>
 
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-0.5 shrink-0">
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       shareArticleToWhatsApp({
-                        title: art.title,
-                        description: art.description,
+                        title: cleanTitle,
+                        description: cleanDesc,
                         source: `${art.sourceName} (@${username})`,
                         pubDate: art.pubDate,
                         link: postUrl,
                       });
                     }}
-                    className="p-1.5 rounded-lg text-text-tertiary hover:text-emerald-600 hover:bg-emerald-500/10 transition-colors cursor-pointer"
+                    className="p-1 rounded-md hover:opacity-80 cursor-pointer"
+                    style={{ color: 'var(--color-text-secondary)' }}
                     title="Compartir en WhatsApp"
+                    aria-label="Compartir en WhatsApp"
                   >
-                    <MessageCircle className="w-3.5 h-3.5" />
+                    <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.5} />
                   </button>
                   <button
                     type="button"
                     onClick={(e) => handleInstagramShare(art, e)}
-                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                      isIgCopied
-                        ? 'text-emerald-600 bg-emerald-500/15'
-                        : 'text-text-tertiary hover:text-pink-600 hover:bg-pink-500/10'
-                    }`}
-                    title={isIgCopied ? 'Texto copiado para Instagram' : 'Compartir / copiar para Instagram'}
+                    className="p-1 rounded-md hover:opacity-80 cursor-pointer"
+                    style={{
+                      color: isIgCopied ? 'var(--color-alert-info)' : 'var(--color-text-secondary)',
+                    }}
+                    title={isIgCopied ? 'Copiado' : 'Copiar para Instagram'}
+                    aria-label="Copiar para Instagram"
                   >
-                    {isIgCopied ? <Check className="w-3.5 h-3.5" /> : <InstagramIcon className="w-3.5 h-3.5" />}
+                    {isIgCopied ? (
+                      <Check className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    ) : (
+                      <InstagramIcon className="w-3.5 h-3.5" />
+                    )}
                   </button>
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       shareArticleToTelegram({
-                        title: art.title,
+                        title: cleanTitle,
                         source: `${art.sourceName} (@${username})`,
                         pubDate: art.pubDate,
                         link: postUrl,
                       });
                     }}
-                    className="p-1.5 rounded-lg text-text-tertiary hover:text-sky-600 hover:bg-sky-500/10 transition-colors cursor-pointer"
+                    className="p-1 rounded-md hover:opacity-80 cursor-pointer"
+                    style={{ color: 'var(--color-text-secondary)' }}
                     title="Compartir en Telegram"
+                    aria-label="Compartir en Telegram"
                   >
-                    <Send className="w-3.5 h-3.5" />
+                    <Send className="w-3.5 h-3.5" strokeWidth={1.5} />
                   </button>
                 </div>
               </div>
@@ -455,62 +488,139 @@ export default function HomeInstagramSection({
         })}
       </div>
 
-      {/* MODAL AMPLIADO */}
-      <AnimatePresence>
-        {expandedArticle && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
-            <div className="fixed inset-0" onClick={() => setExpandedArticle(null)} />
-            <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              className="relative z-10 w-full max-w-2xl max-h-[85vh] overflow-y-auto bg-surface-elevated border border-border-subtle rounded-3xl shadow-2xl"
+      {/* Paginación del módulo social */}
+      {totalPages > 1 && (
+        <div
+          className="pt-3 border-t flex items-center justify-between gap-2 text-[12px] tabular-nums"
+          style={{
+            borderColor: 'var(--color-border-subtle)',
+            color: 'var(--color-text-secondary)',
+          }}
+        >
+          <span>
+            Página {safePage} de {totalPages} ({filteredArticles.length} publicaciones)
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={safePage <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-semibold disabled:opacity-40 cursor-pointer"
+              style={{
+                backgroundColor: 'var(--color-surface-sunken)',
+                borderColor: 'var(--color-border-subtle)',
+                color: 'var(--color-text-primary)',
+              }}
             >
-              <div className="sticky top-0 z-20 flex items-center justify-between px-5 py-3.5 bg-surface-elevated/95 backdrop-blur-md border-b border-border-subtle">
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-text-primary truncate">{expandedArticle.sourceName}</div>
-                  <div className="text-[11px] text-text-tertiary tabular-nums">
-                    @{expandedArticle.username || expandedArticle.sourceId.replace('instagram-', '')} ·{' '}
-                    {formatRelativeAge(expandedArticle.pubDate, nowMs)}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setExpandedArticle(null)}
-                  className="p-2 rounded-full bg-surface-sunken text-text-secondary hover:text-text-primary cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              {expandedArticle.thumbnail && !failedImages.has(expandedArticle.id) && (
-                <img
-                  src={expandedArticle.thumbnail}
-                  alt={expandedArticle.title}
-                  referrerPolicy="no-referrer"
-                  className="w-full max-h-[360px] object-cover"
-                />
-              )}
-              <div className="p-5 space-y-4">
-                <h3 className="text-lg font-black text-text-primary">{expandedArticle.title}</h3>
-                <p className="text-sm text-text-secondary whitespace-pre-line leading-relaxed">
-                  {expandedArticle.description}
-                </p>
-                <div className="flex items-center justify-end">
-                  <a
-                    href={expandedArticle.link}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0f4c81] text-white text-xs font-bold"
-                  >
-                    <span>Ver publicación original</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
-                </div>
-              </div>
-            </motion.div>
+              <ChevronLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <span>Anterior</span>
+            </button>
+            <button
+              type="button"
+              disabled={safePage >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-semibold disabled:opacity-40 cursor-pointer"
+              style={{
+                backgroundColor: 'var(--color-brand)',
+                borderColor: 'var(--color-brand)',
+                color: 'var(--color-text-on-brand)',
+              }}
+            >
+              <span>Siguiente</span>
+              <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+            </button>
           </div>
-        )}
-      </AnimatePresence>
+        </div>
+      )}
+
+      {/* Modal de detalle de publicación */}
+      {expandedArticle && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-xs">
+          <div className="fixed inset-0" onClick={() => setExpandedArticle(null)} />
+          <div
+            className="relative z-10 w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl border shadow-2xl"
+            style={{
+              backgroundColor: 'var(--color-surface-elevated)',
+              borderColor: 'var(--color-border-subtle)',
+            }}
+          >
+            <div
+              className="sticky top-0 z-20 flex items-center justify-between px-4 py-3 border-b"
+              style={{
+                backgroundColor: 'var(--color-surface-elevated)',
+                borderColor: 'var(--color-border-subtle)',
+              }}
+            >
+              <div className="min-w-0">
+                <div
+                  className="text-[14px] font-bold truncate"
+                  style={{ color: 'var(--color-text-primary)' }}
+                >
+                  {expandedArticle.sourceName}
+                </div>
+                <div
+                  className="text-[12px] tabular-nums"
+                  style={{ color: 'var(--color-text-secondary)' }}
+                >
+                  @{expandedArticle.username || expandedArticle.sourceId.replace('instagram-', '')}{' '}
+                  · {formatRelativeAge(expandedArticle.pubDate, nowMs)}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExpandedArticle(null)}
+                className="p-2 rounded-lg cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--color-surface-sunken)',
+                  color: 'var(--color-text-secondary)',
+                }}
+                aria-label="Cerrar publicación"
+              >
+                <X className="w-4 h-4" strokeWidth={1.5} />
+              </button>
+            </div>
+
+            {expandedArticle.thumbnail && !failedImages.has(expandedArticle.id) && (
+              <img
+                src={expandedArticle.thumbnail}
+                alt={toSentenceCaseTitle(expandedArticle.title)}
+                referrerPolicy="no-referrer"
+                className="w-full max-h-[360px] object-cover"
+              />
+            )}
+
+            <div className="p-5 space-y-3">
+              <h3
+                className="text-[20px] font-bold leading-[1.35]"
+                style={{ color: 'var(--color-text-primary)' }}
+              >
+                {toSentenceCaseTitle(expandedArticle.title)}
+              </h3>
+              <p
+                className="text-[14px] leading-[1.5] whitespace-pre-line"
+                style={{ color: 'var(--color-text-secondary)' }}
+              >
+                {cleanEditorialText(expandedArticle.description || '')}
+              </p>
+              <div className="flex justify-end pt-2">
+                <a
+                  href={expandedArticle.link}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-[12px] font-semibold"
+                  style={{
+                    backgroundColor: 'var(--color-brand)',
+                    color: 'var(--color-text-on-brand)',
+                  }}
+                >
+                  <span>Ver publicación original</span>
+                  <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

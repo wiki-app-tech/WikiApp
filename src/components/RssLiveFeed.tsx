@@ -370,7 +370,7 @@ export default function RssLiveFeed({
           <select
             value={selectedSourceId}
             onChange={(e) => setSelectedSourceId(e.target.value)}
-            className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-surface-elevated border border-border-subtle text-text-primary focus:outline-none focus:ring-2 focus:ring-[#0f4c81]/30 max-w-full sm:max-w-[230px]"
+            className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-surface-elevated border border-border-subtle text-text-primary focus:outline-none focus:ring-2 focus:ring-[var(--color-brand)]/30 max-w-full sm:max-w-[230px]"
             aria-label="Filtrar por sitio RSS"
           >
             <option value="all">Todos los sitios RSS ({availableSourcesForSelect.length})</option>
@@ -388,7 +388,7 @@ export default function RssLiveFeed({
               placeholder="Filtrar noticias RSS..."
               value={localSearch}
               onChange={(e) => setLocalSearch(e.target.value)}
-              className="w-full pl-8 pr-7 py-1.5 rounded-xl text-xs bg-surface-elevated border border-border-subtle text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-[#0f4c81]/30"
+              className="w-full pl-8 pr-7 py-1.5 rounded-xl text-xs bg-surface-elevated border border-border-subtle text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-[var(--color-brand)]/30"
             />
             {localSearch && (
               <button

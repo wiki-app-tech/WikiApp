@@ -732,7 +732,7 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
   };
 
   // Set de íconos lineales consistentes (outline, 1.5px de trazo, sin emojis sueltos)
-  const categoryTranslations: Record<string, { label: string; Icon: React.ComponentType<{ className?: string }> }> = {
+  const categoryTranslations: Record<string, { label: string; Icon: React.ComponentType<{ className?: string; strokeWidth?: number }> }> = {
     general: { label: 'Generales', Icon: Newspaper },
     noticias: { label: 'Locales TDF', Icon: MapPin },
     tecnologia: { label: 'Tecnología', Icon: Cpu },
