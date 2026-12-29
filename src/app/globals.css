@@ -173,6 +173,12 @@ h1, h2, h3, h4, .font-display, .font-serif {
   line-height: var(--line-height-heading);
 }
 
+/* Garantizar estrictamente los 3 pesos de Inter (400 / 600 / 700) en todo el sitio */
+.font-extrabold,
+.font-black {
+  font-weight: var(--font-weight-bold);
+}
+
 /* Utilidades de Escala Tipográfica Estandarizada (24/20/16/14/12 px) */
 .type-24 { font-size: var(--font-size-24); line-height: var(--line-height-heading); }
 .type-20 { font-size: var(--font-size-20); line-height: var(--line-height-heading); }

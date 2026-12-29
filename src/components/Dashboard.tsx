@@ -991,16 +991,13 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
   }, [filteredArticles, topVisualArticles, activeTab, search]);
 
   return (
-    <div className="flex h-screen max-w-[100vw] bg-surface-primary text-text-primary font-sans overflow-hidden transition-colors duration-200 relative selection:bg-accent-primary/30">
-      {/* Animated Mesh Gradient Background - Subtle Luxury Gold & Plum Glows */}
-      <div className="absolute inset-0 z-0 opacity-20 dark:opacity-30 pointer-events-none overflow-hidden">
-        <div className="absolute -top-[20%] -left-[10%] w-[60%] h-[60%] bg-[#D4AF37]/[0.09] dark:bg-[#D4AF37]/[0.12] rounded-full blur-[140px] animate-pulse"></div>
-        <div className="absolute top-[30%] -right-[10%] w-[50%] h-[50%] bg-[#4A2E35]/[0.08] dark:bg-[#4A2E35]/[0.14] rounded-full blur-[120px] animate-pulse [animation-delay:2s]"></div>
-        <div className="absolute -bottom-[20%] left-[20%] w-[50%] h-[50%] bg-[#1B263B]/[0.06] dark:bg-[#1B263B]/[0.12] rounded-full blur-[120px] animate-pulse [animation-delay:4s]"></div>
-      </div>
-
-
-      
+    <div
+      className="flex h-screen max-w-[100vw] font-sans overflow-hidden transition-colors duration-200 relative"
+      style={{
+        backgroundColor: 'var(--color-bg)',
+        color: 'var(--color-text-primary)',
+      }}
+    >
       {/* 1. ULTRA SLIM DYNAMIC SIDEBAR */}
       <motion.aside 
         initial={false}
@@ -1104,66 +1101,96 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                       </div>
                    </div>
                 </div>
-                <div className="flex items-center gap-1.5 md:gap-4 flex-shrink-0">
-                    {/* Modo Vistas */}
+                <div className="flex items-center gap-1.5 md:gap-2.5 flex-shrink-0">
+                    {/* Acciones principales unificadas con tokens de marca */}
                     {(activeTab === 'home' || activeTab === 'explore') && (
                       <>
-
-                        {/* BOTÓN ACCESO DIRECTO A REDES SOCIALES */}
                         <button
+                          type="button"
                           onClick={() => setActiveTab('instagram')}
-                          className="flex items-center gap-2 px-3.5 py-2 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer border bg-indigo-500/10 text-indigo-700 dark:text-indigo-400 border-indigo-500/25 hover:bg-indigo-600 hover:text-white dark:hover:bg-indigo-600 dark:hover:text-white hover:border-indigo-600 shadow-sm shrink-0 group"
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-semibold transition-colors cursor-pointer border shrink-0"
+                          style={{
+                            backgroundColor: 'var(--color-surface-sunken)',
+                            color: 'var(--color-brand)',
+                            borderColor: 'var(--color-border-subtle)',
+                          }}
                           title="Explorar Redes Sociales y Cuentas Públicas"
                         >
-                          <Share2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400 group-hover:text-white transition-colors" />
+                          <Share2 className="w-4 h-4" strokeWidth={1.5} />
                           <span className="hidden sm:inline">Redes</span>
                         </button>
 
-                        {/* 1. BOTÓN VER TAPAS DE DIARIOS (Estilo Digesto & Boletines) */}
                         <button
+                          type="button"
                           onClick={() => setShowTapasModal(true)}
-                          className="flex items-center gap-2 px-3.5 py-2 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer border bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/25 hover:bg-blue-600 hover:text-white dark:hover:bg-blue-600 dark:hover:text-white hover:border-blue-600 shadow-sm shrink-0 group"
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-semibold transition-colors cursor-pointer border shrink-0"
+                          style={{
+                            backgroundColor: 'var(--color-surface-sunken)',
+                            color: 'var(--color-brand)',
+                            borderColor: 'var(--color-border-subtle)',
+                          }}
                           title="Ver Tapas de Diarios"
                         >
-                          <Newspaper className="w-4 h-4 text-blue-600 dark:text-blue-400 group-hover:text-white transition-colors" />
+                          <Newspaper className="w-4 h-4" strokeWidth={1.5} />
                           <span>Tapas</span>
                         </button>
-                        
-                        {/* 2. BOTÓN BUSCAR EN EL FLUJO DE NOTICIAS */}
+
                         <div className="relative flex items-center shrink-0">
                           {isSearchOpen ? (
                             <div className="relative flex items-center">
-                              <Search className="absolute left-3.5 w-4 h-4 text-blue-500 pointer-events-none" />
-                              <input 
+                              <Search
+                                className="absolute left-3 w-4 h-4 pointer-events-none"
+                                strokeWidth={1.5}
+                                style={{ color: 'var(--color-brand)' }}
+                              />
+                              <input
                                 type="text"
                                 autoFocus
                                 placeholder="Buscar noticias..."
                                 value={search}
                                 onChange={(e) => setSearch(e.target.value)}
-                                className="w-48 sm:w-64 bg-white dark:bg-black/60 border-2 border-blue-500 rounded-2xl py-2 pl-10 pr-8 text-xs font-bold text-slate-800 dark:text-gray-200 focus:outline-none shadow-lg shadow-blue-500/10 transition-all"
+                                className="w-44 sm:w-60 rounded-xl py-1.5 pl-9 pr-7 text-[14px] focus:outline-none transition-all border"
+                                style={{
+                                  backgroundColor: 'var(--color-surface-elevated)',
+                                  borderColor: 'var(--color-brand)',
+                                  color: 'var(--color-text-primary)',
+                                }}
                               />
-                              <button 
+                              <button
+                                type="button"
                                 onClick={() => {
                                   setIsSearchOpen(false);
                                   setSearch('');
                                 }}
-                                className="absolute right-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-white p-0.5 text-xs font-bold cursor-pointer"
+                                className="absolute right-2 p-0.5 text-[12px] font-semibold cursor-pointer"
+                                style={{ color: 'var(--color-text-secondary)' }}
                                 title="Cerrar búsqueda"
+                                aria-label="Cerrar búsqueda"
                               >
-                                ✕
+                                <X className="w-3.5 h-3.5" strokeWidth={1.5} />
                               </button>
                             </div>
                           ) : (
                             <button
+                              type="button"
                               onClick={() => setIsSearchOpen(true)}
-                              className={`flex items-center gap-2 px-3.5 py-2 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer border shadow-sm shrink-0 group ${
-                                search 
-                                  ? 'bg-blue-600 text-white border-blue-500 shadow-lg shadow-blue-500/20' 
-                                  : 'bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/25 hover:bg-blue-600 hover:text-white dark:hover:bg-blue-600 dark:hover:text-white hover:border-blue-600'
-                              }`}
+                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-semibold transition-colors cursor-pointer border shrink-0"
+                              style={
+                                search
+                                  ? {
+                                      backgroundColor: 'var(--color-brand)',
+                                      color: 'var(--color-text-on-brand)',
+                                      borderColor: 'var(--color-brand)',
+                                    }
+                                  : {
+                                      backgroundColor: 'var(--color-surface-sunken)',
+                                      color: 'var(--color-brand)',
+                                      borderColor: 'var(--color-border-subtle)',
+                                    }
+                              }
                               title="Buscar en el flujo de noticias"
                             >
-                              <Search className={`w-4 h-4 ${search ? 'text-white' : 'text-blue-600 dark:text-blue-400 group-hover:text-white'} transition-colors`} />
+                              <Search className="w-4 h-4" strokeWidth={1.5} />
                               <span>Buscar</span>
                             </button>
                           )}
@@ -1171,16 +1198,21 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                       </>
                     )}
 
-                    {/* BOTÓN DESCARGAR APP WEB (Android & iOS) */}
                     <button
+                      type="button"
                       onClick={() => window.dispatchEvent(new CustomEvent('open-pwa-install-modal'))}
-                      className="flex items-center gap-2 px-3.5 py-2 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer border bg-[#d4af37]/15 text-[#1b263b] dark:text-[#e5cf87] border-[#d4af37]/40 hover:bg-[#d4af37] hover:text-[#1b263b] dark:hover:bg-[#d4af37] dark:hover:text-[#1b263b] shadow-sm shrink-0 group"
-                      title="Descargar aplicación web para Android o iOS"
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-semibold transition-colors cursor-pointer border shrink-0"
+                      style={{
+                        backgroundColor: 'var(--color-brand)',
+                        color: 'var(--color-text-on-brand)',
+                        borderColor: 'var(--color-brand)',
+                      }}
+                      title="Instalar WikiApp TDF en tu dispositivo"
                     >
-                      <Download className="w-4 h-4 text-[#d4af37] group-hover:text-[#1b263b] transition-colors" />
+                      <Download className="w-4 h-4" strokeWidth={1.5} />
                       <span className="hidden xs:inline">App</span>
                     </button>
-                    
+
                     <button
                         type="button"
                         onClick={() => {
@@ -1189,18 +1221,24 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                           fetchRoads();
                           fetchSmnTdfAlerts();
                         }}
-                        className="hidden sm:flex items-center gap-2.5 bg-surface-sunken hover:opacity-90 px-3 py-1.5 md:px-4 md:py-2 rounded-full border border-border-subtle shadow-sm transition-colors cursor-pointer group"
-                        title="Actualización automática activa desde todos los sitios de origen (Web, RSS, Rutas, Alertas SMN y Farmacias). Clic para sincronizar ahora."
+                        className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl border transition-colors cursor-pointer group"
+                        style={{
+                          backgroundColor: 'var(--color-surface-sunken)',
+                          borderColor: 'var(--color-border-subtle)',
+                        }}
+                        title="Actualización automática activa. Clic para sincronizar ahora."
                     >
-                        <RefreshCw className={`w-3.5 h-3.5 stroke-[1.5] text-[var(--color-brand)] ${isOriginSyncing ? 'animate-spin' : 'group-hover:rotate-180 transition-transform duration-500'}`} />
-                        <div className="flex flex-col text-left">
-                            <span className="text-[10px] font-semibold text-text-secondary leading-none">
-                                {isOriginSyncing ? 'Sincronizando origen...' : 'Auto-Sync Activo'}
-                            </span>
-                            <span className="text-[11px] font-bold text-text-primary leading-tight tabular-nums">
-                                Sincronizado: {syncTime || '...'}
-                            </span>
-                        </div>
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 ${isOriginSyncing ? 'animate-spin' : ''}`}
+                          strokeWidth={1.5}
+                          style={{ color: 'var(--color-brand)' }}
+                        />
+                        <span
+                          className="text-[12px] font-semibold tabular-nums"
+                          style={{ color: 'var(--color-text-secondary)' }}
+                        >
+                          {isOriginSyncing ? 'Sincronizando...' : (syncTime ? syncTime.slice(0, 5) + ' hs' : '...')}
+                        </span>
                     </button>
                 </div>
             </div>
@@ -1242,21 +1280,38 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
           syncTime={syncTime}
         />
 
-        {/* 5. FILTRO PERSISTENTE POR CATEGORÍA Y CIUDAD (CHIPS COMPACTOS SIN SCROLL VERTICAL, CON ÍCONOS LINEALES 1.5PX) */}
+        {/* FILTRO PERSISTENTE POR CATEGORÍA (CHIPS CON ÍCONOS LINEALES 1.5PX, SIN EMOJIS, VISIBLE SIN SCROLL Y RECORDADO EN LOCALSTORAGE) */}
         {(activeTab === 'home' || activeTab === 'explore') && (
-          <div className="bg-surface-elevated border-b border-border-subtle px-3 py-2 md:px-6 shrink-0 z-20">
+          <nav
+            aria-label="Categorías de noticias"
+            className="border-b px-3 py-2 md:px-6 shrink-0 z-20"
+            style={{
+              backgroundColor: 'var(--color-surface-elevated)',
+              borderColor: 'var(--color-border-subtle)',
+            }}
+          >
             <div className="max-w-[1440px] mx-auto flex items-center gap-1.5 overflow-x-auto scrollbar-hide">
               <button
                 type="button"
+                aria-pressed={activeCategory === 'all'}
                 onClick={() => handleSelectCategory('all')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 border"
+                style={
                   activeCategory === 'all'
-                    ? 'bg-[var(--color-brand)] text-white'
-                    : 'bg-surface-sunken text-text-secondary hover:bg-slate-200 dark:hover:bg-slate-800'
-                }`}
+                    ? {
+                        backgroundColor: 'var(--color-brand)',
+                        color: 'var(--color-text-on-brand)',
+                        borderColor: 'var(--color-brand)',
+                      }
+                    : {
+                        backgroundColor: 'var(--color-surface-sunken)',
+                        color: 'var(--color-text-secondary)',
+                        borderColor: 'var(--color-border-subtle)',
+                      }
+                }
               >
-                <LayoutGrid className="w-3.5 h-3.5 stroke-[1.5]" />
-                <span>Todas las temáticas</span>
+                <LayoutGrid className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <span>Todas</span>
               </button>
 
               {availableCategories.map((cat) => {
@@ -1267,20 +1322,30 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                   <button
                     key={cat}
                     type="button"
+                    aria-pressed={isSelected}
                     onClick={() => handleSelectCategory(cat)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 border"
+                    style={
                       isSelected
-                        ? 'bg-[var(--color-brand)] text-white'
-                        : 'bg-surface-sunken text-text-secondary hover:bg-slate-200 dark:hover:bg-slate-800'
-                    }`}
+                        ? {
+                            backgroundColor: 'var(--color-brand)',
+                            color: 'var(--color-text-on-brand)',
+                            borderColor: 'var(--color-brand)',
+                          }
+                        : {
+                            backgroundColor: 'var(--color-surface-sunken)',
+                            color: 'var(--color-text-secondary)',
+                            borderColor: 'var(--color-border-subtle)',
+                          }
+                    }
                   >
-                    <CatIcon className="w-3.5 h-3.5 stroke-[1.5]" />
+                    <CatIcon className="w-3.5 h-3.5" strokeWidth={1.5} />
                     <span>{trans.label}</span>
                   </button>
                 );
               })}
             </div>
-          </div>
+          </nav>
         )}
 
         {/* CONTENIDO SCROLL */}

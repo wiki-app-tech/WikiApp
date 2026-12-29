@@ -146,7 +146,7 @@ export default function TelegramFeed({ articles = [], onSelectArticle }: Telegra
   // Estados del Slider Lateral
   const sliderRef = useRef<HTMLDivElement>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [isAutoPlay, setIsAutoPlay] = useState(true);
+  const [isAutoPlay, setIsAutoPlay] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
   const [viewMode, setViewMode] = useState<'slider' | 'grid'>('slider');
 
