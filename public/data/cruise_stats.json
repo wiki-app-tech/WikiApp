@@ -1,7 +1,50 @@
 {
-  "lastUpdated": "2026-09-24T13:30:00.000Z",
-  "fuente": "Instituto Fueguino de Turismo (INFUETUR) & Dirección Provincial de Puertos (DPP) · AIS VesselFinder & OpenCPN",
+  "lastUpdated": "2026-12-28T17:50:00.000Z",
+  "fuente": "INFUETUR Cronograma Oficial (findelmundo.tur.ar) · Dirección Provincial de Puertos (DPP) · AIS VesselFinder & OpenCPN",
   "urlOficial": "https://infuetur.gob.ar/estadistica/temporada_de_cruceros",
+  "urlCronograma": "https://findelmundo.tur.ar/es/cruceros/cronograma",
+  "fuentesOficiales": [
+    {
+      "id": "findelmundo-cronograma",
+      "name": "Cronograma Oficial de Cruceros Ushuaia",
+      "organization": "INFUETUR · Fin del Mundo",
+      "url": "https://findelmundo.tur.ar/es/cruceros/cronograma",
+      "role": "Arribos, partidas, operadores y capacidad de pasajeros en vivo",
+      "liveSync": true
+    },
+    {
+      "id": "infuetur-estadistica",
+      "name": "Estadísticas de Temporada de Cruceros",
+      "organization": "INFUETUR Tierra del Fuego",
+      "url": "https://infuetur.gob.ar/estadistica/temporada_de_cruceros",
+      "role": "Informes estacionales, histórico y proyección de recaladas",
+      "liveSync": false
+    },
+    {
+      "id": "dpp-ushuaia",
+      "name": "Dirección Provincial de Puertos (DPP)",
+      "organization": "Puerto de Ushuaia",
+      "url": "https://www.dpp.gob.ar/web/",
+      "role": "Autoridad portuaria, sitios de atraque y operación de muelle",
+      "liveSync": false
+    },
+    {
+      "id": "vesselfinder-ais",
+      "name": "Radar Satelital AIS · Puerto Ushuaia",
+      "organization": "VesselFinder AIS",
+      "url": "https://www.vesselfinder.com/?bbox=-69.5,-55.5,-67.0,-54.2",
+      "role": "Posición en tiempo real, velocidad SOG, rumbo COG e IMO/MMSI",
+      "liveSync": true
+    },
+    {
+      "id": "opencpn-charts",
+      "name": "Cartografía Náutica Canal Beagle",
+      "organization": "OpenCPN / OpenSeaMap",
+      "url": "https://opencpn.org/",
+      "role": "Derrotas, fondeaderos y referencias náuticas del Canal Beagle",
+      "liveSync": false
+    }
+  ],
   "temporada": {
     "nombre": "Temporada Oficial de Cruceros y Operaciones Marítimas Ushuaia",
     "periodo": "2026 - 2027",

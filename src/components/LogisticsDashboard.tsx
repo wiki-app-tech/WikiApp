@@ -410,7 +410,9 @@ export default function LogisticsDashboard({ onBackToHome }: LogisticsDashboardP
           <Ship className="w-4 h-4 text-cyan-500" />
           <span>Temporada de Cruceros</span>
           <span className="px-1.5 py-0.2 rounded-full bg-cyan-500/10 text-[10px] font-mono">
-            {cruiseData?.temporada?.totalRecaladasEstimadas || 592} recaladas
+            {liveMaritimeMeta.monthTotalCalls > 0
+              ? `${liveMaritimeMeta.monthTotalCalls} este mes`
+              : `${cruiseData?.cronogramaVivo?.totalCalls || cruiseData?.temporada?.totalRecaladasEstimadas || 592} recaladas`}
           </span>
         </button>
       </div>
@@ -870,6 +872,18 @@ export default function LogisticsDashboard({ onBackToHome }: LogisticsDashboardP
                       <Layers className="w-3 h-3" />
                       <span>{maritimeViewMode === 'cotejo' ? 'Ver Radar VesselFinder' : 'Ver Cotejo DPP'}</span>
                     </button>
+
+                    <a
+                      href="https://findelmundo.tur.ar/es/cruceros/cronograma"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-1 text-[9px] font-mono text-emerald-700 dark:text-emerald-400 hover:text-emerald-500 uppercase font-black border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1.5 rounded-full transition-all"
+                      title="Cronograma Oficial de Cruceros Ushuaia — INFUETUR (findelmundo.tur.ar)"
+                    >
+                      <Ship className="w-3 h-3" />
+                      <span>Cronograma INFUETUR</span>
+                      <ExternalLink className="w-2.5 h-2.5" />
+                    </a>
 
                     <a
                       href="https://opencpn.org/"
