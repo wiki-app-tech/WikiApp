@@ -4,16 +4,28 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import type { Article, FeedSource } from '@/types';
 import { LayoutDashboard, Compass, Settings, Bookmark, Search, Cloud, ChevronRight, ChevronLeft, ChevronUp, ChevronDown, LayoutGrid, List, LayoutTemplate, X, ExternalLink, Plus, BookmarkCheck, Share2, MoreHorizontal, CheckCircle2, PlayCircle, Play, Pause, Flame, Send, MessageCircle, Map, MapPin, Car, ShieldAlert, Anchor, Plane, FileText, Bell, ShieldCheck, TrendingUp, Shield, ListFilter, Radio, Sun, Moon, Globe, Flag, AlertTriangle, Info, Newspaper, Eye, Check, Type, Download, Cpu, Trophy, Users, Briefcase, Landmark, Trees, RefreshCw, ArrowUp } from 'lucide-react';
 import { shareArticleToWhatsApp, shareArticleToTelegram, shareArticleToInstagram } from '@/utils/shareArticle';
-import TdfStickyStatusBar from './TdfStickyStatusBar';
+import TdfStickyStatusBar, { type CityWeatherSummary } from './TdfStickyStatusBar';
 import TdfThreeTierFeed from './TdfThreeTierFeed';
 import TdfRoadStatusModule, { type AsyncLoadStatus } from './TdfRoadStatusModule';
 import { TdfCriticalAlertBanner } from './TdfAlertSystem';
+import TdfDailySummaryCard from './TdfDailySummaryCard';
+import TdfAutomationCenter, { type OfficialSourceSyncItem } from './TdfAutomationCenter';
 import BoletinOficialIcon from './BoletinOficialIcon';
 import {
+  applyEditorialDecisions,
+  classifyArticleCategory,
   collectUnifiedTdfAlerts,
+  deduplicateAndEnrichArticles,
   detectCityFromCoords,
   filterAlertsByCity,
+  loadEditorialDecisions,
+  loadPushPreferences,
   partitionAlertsByTtl,
+  partitionArticlesByAge,
+  saveEditorialDecision,
+  savePushPreferences,
+  triggerSegmentedCriticalPush,
+  type EditorialDecisionType,
   type TdfCity,
 } from '@/utils/tdfIntelligence';
 import type { UnifiedRoadSegment } from '@/app/api/roads/route';
@@ -476,6 +488,35 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
   const [smnSyncedAt, setSmnSyncedAt] = useState<string | undefined>(undefined);
   const [alertsNowMs, setAlertsNowMs] = useState<number>(() => Date.now());
 
+  // Fase 3: Confirmación editorial, Push segmentado por ciudad, Clima para Resumen del día y Sincronización oficial
+  const [editorialDecisions, setEditorialDecisions] = useState<Record<string, EditorialDecisionType>>({});
+  const [pushEnabled, setPushEnabled] = useState<boolean>(false);
+  const [pushPermission, setPushPermission] = useState<NotificationPermission | 'unsupported'>('default');
+  const [weatherByCity, setWeatherByCity] = useState<
+    Record<'ushuaia' | 'rio_grande' | 'tolhuin', CityWeatherSummary | null>
+  >({
+    ushuaia: null,
+    rio_grande: null,
+    tolhuin: null,
+  });
+  const [isSyncingOfficial, setIsSyncingOfficial] = useState<boolean>(false);
+  const [officialLastSuccess, setOfficialLastSuccess] = useState<Record<string, string | null>>({
+    vialidad_nacional: null,
+    vialidad_provincial: null,
+    farmacias: null,
+    smn: null,
+    clima: null,
+  });
+  const [officialStatuses, setOfficialStatuses] = useState<
+    Record<string, { status: OfficialSourceSyncItem['status']; detail: string }>
+  >({
+    vialidad_nacional: { status: 'syncing', detail: 'Consultando RN 3...' },
+    vialidad_provincial: { status: 'syncing', detail: 'Consultando red provincial...' },
+    farmacias: { status: 'syncing', detail: 'Consultando turnos...' },
+    smn: { status: 'syncing', detail: 'Consultando CAP/SMN...' },
+    clima: { status: 'syncing', detail: 'Consultando clima TDF...' },
+  });
+
   const [selectedPharmacyCity, setSelectedPharmacyCity] = useState<'ushuaia' | 'rio_grande' | 'tolhuin'>('ushuaia');
   const [selectedTdfCity, setSelectedTdfCity] = useState<TdfCity>('all');
   const [locationSource, setLocationSource] = useState<'auto' | 'manual' | 'default'>('default');
@@ -573,6 +614,17 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
       });
       setPharmacyIsFallback(Boolean(data.isFallback));
       setPharmacyStatus('ready');
+      const okTs = data.syncedAt || new Date().toISOString();
+      setOfficialLastSuccess((prev) => ({ ...prev, farmacias: okTs }));
+      setOfficialStatuses((prev) => ({
+        ...prev,
+        farmacias: {
+          status: data.isFallback ? 'fallback_todo' : 'ok',
+          detail: data.isFallback
+            ? 'Respaldo local (TODO: Colegios Farmacéuticos)'
+            : 'Turnos sincronizados en vivo',
+        },
+      }));
     } catch (err: any) {
       console.error('Error fetching pharmacies:', err);
       const isAbort = err?.name === 'AbortError';
@@ -582,6 +634,10 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
           : 'No se pudo cargar la farmacia de turno'
       );
       setPharmacyStatus('error');
+      setOfficialStatuses((prev) => ({
+        ...prev,
+        farmacias: { status: 'error', detail: 'Error al consultar turnos' },
+      }));
     } finally {
       clearTimeout(timeoutId);
     }
@@ -604,14 +660,37 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
       if (!Array.isArray(data?.segments)) {
         throw new Error(data?.error || 'Sin tramos disponibles');
       }
+      const okTs = data.syncedAt || new Date().toISOString();
       setRoadSegments(data.segments);
-      setRoadSyncedAt(data.syncedAt || new Date().toISOString());
+      setRoadSyncedAt(okTs);
       setRoadIsMockTodo(Boolean(data.isMockTodo));
       setRoadStatus('ready');
+      const roadState: OfficialSourceSyncItem['status'] = data.isMockTodo ? 'fallback_todo' : 'ok';
+      setOfficialLastSuccess((prev) => ({
+        ...prev,
+        vialidad_nacional: okTs,
+        vialidad_provincial: okTs,
+      }));
+      setOfficialStatuses((prev) => ({
+        ...prev,
+        vialidad_nacional: {
+          status: roadState,
+          detail: data.isMockTodo ? 'Snapshot RN 3 (TODO: API Vialidad)' : 'RN 3 en vivo',
+        },
+        vialidad_provincial: {
+          status: roadState,
+          detail: data.isMockTodo ? 'Snapshot DPV (TODO: API Provincial)' : 'Red provincial en vivo',
+        },
+      }));
     } catch (err: any) {
       console.error('Error fetching unified roads:', err);
       setRoadError(err?.message || 'No se pudo consultar el estado de rutas');
       setRoadStatus('error');
+      setOfficialStatuses((prev) => ({
+        ...prev,
+        vialidad_nacional: { status: 'error', detail: 'Error consultando RN 3' },
+        vialidad_provincial: { status: 'error', detail: 'Error consultando DPV' },
+      }));
     } finally {
       clearTimeout(timeoutId);
     }
@@ -620,16 +699,120 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
   const fetchSmnTdfAlerts = React.useCallback(async () => {
     try {
       const res = await fetch('/api/alerts?batch=0', { cache: 'no-store' });
-      if (!res.ok) return;
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      const okTs = data.updatedAt || new Date().toISOString();
       if (Array.isArray(data?.alerts)) {
         setSmnAlerts(data.alerts.filter((a: SmnAlert) => a.isTdf));
-        setSmnSyncedAt(data.updatedAt || new Date().toISOString());
+        setSmnSyncedAt(okTs);
       }
+      setOfficialLastSuccess((prev) => ({ ...prev, smn: okTs }));
+      setOfficialStatuses((prev) => ({
+        ...prev,
+        smn: { status: 'ok', detail: 'CAP/SAT oficial sincronizado' },
+      }));
     } catch (err) {
       console.warn('Error fetching SMN alerts for status bar:', err);
+      setOfficialStatuses((prev) => ({
+        ...prev,
+        smn: { status: 'error', detail: 'Sin respuesta temporal de SMN' },
+      }));
     }
   }, []);
+
+  const fetchWeatherSummary = React.useCallback(async () => {
+    try {
+      const res = await fetch('/api/weather', { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const wJson = await res.json();
+      if (Array.isArray(wJson)) {
+        const next: Record<'ushuaia' | 'rio_grande' | 'tolhuin', CityWeatherSummary | null> = {
+          ushuaia: null,
+          rio_grande: null,
+          tolhuin: null,
+        };
+        for (const item of wJson) {
+          const maxVal = Array.isArray(item?.daily?.temperatureMax)
+            ? Math.round(item.daily.temperatureMax[0])
+            : 8;
+          const minVal = Array.isArray(item?.daily?.temperatureMin)
+            ? Math.round(item.daily.temperatureMin[0])
+            : 1;
+          const curVal =
+            typeof item?.current?.temperature === 'number'
+              ? Math.round(item.current.temperature)
+              : maxVal;
+          if (item.id === 'ushuaia') {
+            next.ushuaia = { id: 'ushuaia', name: 'Ushuaia', temp: curVal, max: maxVal, min: minVal };
+          } else if (item.id === 'riogrande' || item.id === 'rio_grande') {
+            next.rio_grande = {
+              id: 'rio_grande',
+              name: 'Río Grande',
+              temp: curVal,
+              max: maxVal,
+              min: minVal,
+            };
+          } else if (item.id === 'tolhuin') {
+            next.tolhuin = { id: 'tolhuin', name: 'Tolhuin', temp: curVal, max: maxVal, min: minVal };
+          }
+        }
+        setWeatherByCity(next);
+        const okTs = new Date().toISOString();
+        setOfficialLastSuccess((prev) => ({ ...prev, clima: okTs }));
+        setOfficialStatuses((prev) => ({
+          ...prev,
+          clima: { status: 'ok', detail: 'Clima TDF actualizado' },
+        }));
+      }
+    } catch {
+      setOfficialStatuses((prev) => ({
+        ...prev,
+        clima: { status: 'error', detail: 'Error temporal al consultar clima' },
+      }));
+    }
+  }, []);
+
+  const syncAllOfficialSources = React.useCallback(async () => {
+    setIsSyncingOfficial(true);
+    try {
+      await Promise.allSettled([
+        fetchRoads(),
+        fetchPharmacies(),
+        fetchSmnTdfAlerts(),
+        fetchWeatherSummary(),
+      ]);
+    } finally {
+      setIsSyncingOfficial(false);
+    }
+  }, [fetchRoads, fetchPharmacies, fetchSmnTdfAlerts, fetchWeatherSummary]);
+
+  const handleEditorialDecision = React.useCallback(
+    (alertId: string, decision: EditorialDecisionType) => {
+      const updated = saveEditorialDecision(alertId, decision);
+      setEditorialDecisions(updated);
+    },
+    []
+  );
+
+  const handleTogglePush = React.useCallback(async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setPushPermission('unsupported');
+      return;
+    }
+    if (pushEnabled && Notification.permission === 'granted') {
+      setPushEnabled(false);
+      savePushPreferences({ enabled: false, city: selectedTdfCity });
+      return;
+    }
+    let perm = Notification.permission;
+    if (perm === 'default') {
+      perm = await Notification.requestPermission();
+    }
+    setPushPermission(perm);
+    const shouldEnable = perm === 'granted';
+    setPushEnabled(shouldEnable);
+    savePushPreferences({ enabled: shouldEnable, city: selectedTdfCity });
+  }, [pushEnabled, selectedTdfCity]);
 
   React.useEffect(() => {
     setMounted(true);
@@ -661,26 +844,31 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
       handleDetectLocation(true);
     }
 
-    // Fetch inicial de farmacias, rutas unificadas y alertas SMN
-    fetchPharmacies();
-    fetchRoads();
-    fetchSmnTdfAlerts();
+    // Cargar decisiones editoriales y preferencias de push guardadas
+    setEditorialDecisions(loadEditorialDecisions());
+    const savedPush = loadPushPreferences();
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      setPushPermission(Notification.permission);
+      setPushEnabled(savedPush.enabled && Notification.permission === 'granted');
+    } else {
+      setPushPermission('unsupported');
+    }
+
+    // Fetch inicial programado de fuentes oficiales
+    syncAllOfficialSources();
 
     const ttlTicker = setInterval(() => {
       setAlertsNowMs(Date.now());
     }, 60 * 1000);
 
-    const smnInterval = setInterval(() => {
-      fetchSmnTdfAlerts();
-      fetchRoads();
+    const officialSyncInterval = setInterval(() => {
+      syncAllOfficialSources();
     }, 10 * 60 * 1000);
 
     const interval = setInterval(() => {
       const now = new Date();
       setSyncTime(now.toLocaleTimeString());
 
-      // El turno de las farmacias comienza a las 09:00 AM.
-      // Si la hora es menor a 9, el turno activo corresponde al día anterior.
       const currentShiftDay = now.getHours() < 9
         ? new Date(now.getTime() - 24 * 60 * 60 * 1000).getDate()
         : now.getDate();
@@ -696,9 +884,9 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
     return () => {
       clearInterval(interval);
       clearInterval(ttlTicker);
-      clearInterval(smnInterval);
+      clearInterval(officialSyncInterval);
     };
-  }, [setTheme, fetchPharmacies, fetchRoads, fetchSmnTdfAlerts, handleDetectLocation]);
+  }, [setTheme, fetchPharmacies, syncAllOfficialSources, handleDetectLocation]);
 
   // Rotación del carrusel cada 5 segundos
   useEffect(() => {
@@ -746,8 +934,15 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
     otras: { label: 'Otras', Icon: Compass }
   };
 
-  // Consolidación de alertas reales (SMN + Rutas unificadas + Feeds RSS), partición por TTL y filtro por ciudad
-  const { activeTdfAlerts, archivedTdfAlerts, criticalTdfAlerts, warningTdfAlerts, infoTdfAlerts } = useMemo(() => {
+  // Consolidación de alertas (SMN + Rutas + RSS), confirmación editorial, TTL y filtro por ciudad
+  const {
+    activeTdfAlerts,
+    archivedTdfAlerts,
+    criticalTdfAlerts,
+    warningTdfAlerts,
+    infoTdfAlerts,
+    pendingAlertCandidates,
+  } = useMemo(() => {
     const unified = collectUnifiedTdfAlerts({
       articles,
       feedsMap,
@@ -755,17 +950,84 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
       roadSegments,
       syncedAtIso: smnSyncedAt || roadSyncedAt || undefined,
     });
-    const { active, archived } = partitionAlertsByTtl(unified, alertsNowMs);
+    const { confirmedAlerts, pendingCandidates } = applyEditorialDecisions(
+      unified,
+      editorialDecisions
+    );
+    const { active, archived } = partitionAlertsByTtl(confirmedAlerts, alertsNowMs);
+    const { active: activePending } = partitionAlertsByTtl(pendingCandidates, alertsNowMs);
+
     const activeByCity = filterAlertsByCity(active, selectedTdfCity);
     const archivedByCity = filterAlertsByCity(archived, selectedTdfCity);
+    const pendingByCity = filterAlertsByCity(activePending, selectedTdfCity);
+
     return {
       activeTdfAlerts: activeByCity,
       archivedTdfAlerts: archivedByCity,
       criticalTdfAlerts: activeByCity.filter((a) => a.severity === 'critical'),
       warningTdfAlerts: activeByCity.filter((a) => a.severity === 'warning'),
       infoTdfAlerts: activeByCity.filter((a) => a.severity === 'info'),
+      pendingAlertCandidates: pendingByCity,
     };
-  }, [articles, feedsMap, smnAlerts, roadSegments, smnSyncedAt, roadSyncedAt, alertsNowMs, selectedTdfCity]);
+  }, [
+    articles,
+    feedsMap,
+    smnAlerts,
+    roadSegments,
+    smnSyncedAt,
+    roadSyncedAt,
+    alertsNowMs,
+    selectedTdfCity,
+    editorialDecisions,
+  ]);
+
+  // Fase 3 #3: Disparar notificaciones push segmentadas por ciudad solo para alertas críticas confirmadas
+  useEffect(() => {
+    if (!pushEnabled || pushPermission !== 'granted' || criticalTdfAlerts.length === 0) return;
+    for (const alert of criticalTdfAlerts) {
+      triggerSegmentedCriticalPush(alert, selectedTdfCity);
+    }
+  }, [pushEnabled, pushPermission, criticalTdfAlerts, selectedTdfCity]);
+
+  const officialSourcesList: OfficialSourceSyncItem[] = useMemo(
+    () => [
+      {
+        id: 'vialidad_nacional',
+        name: 'Vialidad Nacional (RN 3)',
+        status: officialStatuses.vialidad_nacional.status,
+        lastSuccessAt: officialLastSuccess.vialidad_nacional,
+        detail: officialStatuses.vialidad_nacional.detail,
+      },
+      {
+        id: 'vialidad_provincial',
+        name: 'Vialidad Provincial TDF',
+        status: officialStatuses.vialidad_provincial.status,
+        lastSuccessAt: officialLastSuccess.vialidad_provincial,
+        detail: officialStatuses.vialidad_provincial.detail,
+      },
+      {
+        id: 'farmacias',
+        name: 'Farmacias de Turno',
+        status: officialStatuses.farmacias.status,
+        lastSuccessAt: officialLastSuccess.farmacias,
+        detail: officialStatuses.farmacias.detail,
+      },
+      {
+        id: 'smn',
+        name: 'SMN Alertas (CAP)',
+        status: officialStatuses.smn.status,
+        lastSuccessAt: officialLastSuccess.smn,
+        detail: officialStatuses.smn.detail,
+      },
+    ],
+    [officialStatuses, officialLastSuccess]
+  );
+
+  // Fase 3 #6: Conteo de notas archivadas automáticamente (> 30 días)
+  const archivedArticlesSummary = useMemo(
+    () => partitionArticlesByAge(articles, 30, alertsNowMs),
+    [articles, alertsNowMs]
+  );
 
   const availableCategories = useMemo(() => {
       const matchingFeeds = activeScope === 'all' 
@@ -774,9 +1036,9 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
       return Array.from(new Set(matchingFeeds.map(f => f.category))).filter(Boolean);
   }, [feeds, activeScope]);
 
-  // Enhanced Filter Logic
+  // Filtrado sin pre-deduplicación destructiva (la deduplicación con agrupación de fuentes ocurre en deduplicateAndEnrichArticles)
   const filteredArticles = useMemo(() => {
-    let result = articles;
+    let result = archivedArticlesSummary.active;
     
     // Scope filter
     if (activeScope !== 'all') {
@@ -786,24 +1048,16 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
         });
     }
 
-    // Category filter
+    // Category filter (usa clasificación automática por palabras clave cuando el feed es "general")
     if (activeCategory !== 'all') {
         result = result.filter(a => {
             const feed = feedsMap.get(a.sourceId);
-            return feed && feed.category === activeCategory;
+            const autoCat = classifyArticleCategory(a, feed?.category || a.sourceCategory);
+            return autoCat === activeCategory;
         });
     }
 
-    // 1. DUPLICATE DETECTION: Keep only the first unique title (normalized)
-    const seen = new Set<string>();
-    result = result.filter(a => {
-        const signature = a.title.toLowerCase().trim().replace(/[^a-z0-9]/g, '');
-        if (seen.has(signature)) return false;
-        seen.add(signature);
-        return true;
-    });
-
-    // 2. CONTENT FILTER: Remove articles with blocklisted words
+    // Content blocklist
     if (blocklist.length > 0) {
         result = result.filter(a => {
             const content = (a.title + ' ' + (a.description || '')).toLowerCase();
@@ -811,7 +1065,7 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
         });
     }
 
-    // 3. Keyword/Search filter
+    // Keyword/Search filter
     if (search.trim()) {
         const lowerSearch = search.toLowerCase();
         result = result.filter(a => {
@@ -824,13 +1078,29 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
         });
     }
 
-    // 4. Orden estricto: de lo más reciente a lo más antiguo
     return [...result].sort((a, b) => {
       const timeA = new Date(a.pubDate).getTime() || 0;
       const timeB = new Date(b.pubDate).getTime() || 0;
       return timeB - timeA;
     });
-  }, [articles, search, feedsMap, activeScope, activeCategory, blocklist]);
+  }, [archivedArticlesSummary.active, search, feedsMap, activeScope, activeCategory, blocklist]);
+
+  // Notas locales deduplicadas para el Resumen automático del día (3-5 notas)
+  const dailySummaryLocalStories = useMemo(() => {
+    const deduped = deduplicateAndEnrichArticles(archivedArticlesSummary.active, feedsMap);
+    const localOnly = deduped.filter((art) => {
+      const feed = feedsMap.get(art.sourceId);
+      const isProv =
+        feed?.scope === 'provincial' ||
+        art.sourceScope === 'provincial' ||
+        /(tdf|ushuaia|río grande|rio grande|tolhuin|fueguin)/i.test(
+          `${art.sourceId} ${art.sourceName} ${art.cleanTitle}`
+        );
+      if (!isProv) return false;
+      return selectedTdfCity === 'all' || art.detectedCity === selectedTdfCity;
+    });
+    return localOnly.slice(0, 5);
+  }, [archivedArticlesSummary.active, feedsMap, selectedTdfCity]);
 
   // Registro persistente de artículos leídos al ingresar a ver la nota completa
   const [readArticleIds, setReadArticleIds] = useState<Set<string>>(() => new Set());
@@ -1374,10 +1644,37 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                     </div>
                   )}
 
-                  {/* JERARQUÍA FASE 1: 1) Alertas Críticas (no descartables) -> 2) Estado Unificado de Rutas -> 3) Feed + Alertas Informativas */}
+                  {/* JERARQUÍA FASE 1-3:
+                      1) Alertas Críticas -> 2) Resumen del día -> 3) Automatizaciones (Editorial/Push/Sync) -> 4) Rutas -> 5) Feed 3 niveles */}
                   {activeTab === 'home' && (
                     <>
                       <TdfCriticalAlertBanner alerts={criticalTdfAlerts} nowMs={alertsNowMs} />
+
+                      <TdfDailySummaryCard
+                        localStories={dailySummaryLocalStories}
+                        roadSegments={roadSegments}
+                        weatherByCity={weatherByCity}
+                        selectedCity={selectedTdfCity}
+                        nowMs={alertsNowMs}
+                        onSelectArticle={setSelectedArticle}
+                        onOpenRoadModule={() => {
+                          document
+                            .getElementById('estado-rutas-tdf')
+                            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }}
+                      />
+
+                      <TdfAutomationCenter
+                        selectedCity={selectedTdfCity}
+                        pendingCandidates={pendingAlertCandidates}
+                        onEditorialDecision={handleEditorialDecision}
+                        pushEnabled={pushEnabled}
+                        pushPermission={pushPermission}
+                        onTogglePush={handleTogglePush}
+                        officialSources={officialSourcesList}
+                        isSyncingOfficial={isSyncingOfficial}
+                        onSyncOfficialNow={syncAllOfficialSources}
+                      />
 
                       <TdfRoadStatusModule
                         segments={roadSegments}
@@ -1400,6 +1697,7 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                         activeAlerts={activeTdfAlerts}
                         infoAlerts={infoTdfAlerts}
                         archivedAlerts={archivedTdfAlerts}
+                        archivedArticlesCount={archivedArticlesSummary.archivedCount}
                         nowMs={alertsNowMs}
                         onSelectArticle={setSelectedArticle}
                         syncTime={syncTime}

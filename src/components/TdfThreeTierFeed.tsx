@@ -80,6 +80,7 @@ interface TdfThreeTierFeedProps {
   activeAlerts: TdfAlertItem[];
   infoAlerts?: TdfAlertItem[];
   archivedAlerts?: TdfAlertItem[];
+  archivedArticlesCount?: number;
   nowMs?: number;
   onSelectArticle: (article: Article) => void;
   syncTime: string;
@@ -176,6 +177,7 @@ export default function TdfThreeTierFeed({
   onSelectCategory,
   infoAlerts = [],
   archivedAlerts = [],
+  archivedArticlesCount = 0,
   nowMs: externalNowMs,
   onSelectArticle,
   readArticleIds,
@@ -318,7 +320,7 @@ export default function TdfThreeTierFeed({
   const latestFiltered = useMemo(() => {
     if (localTableCategory === 'all') return deduplicatedAll;
     return deduplicatedAll.filter((art) => {
-      const cat = feedsMap.get(art.sourceId)?.category || art.sourceCategory;
+      const cat = art.autoCategory || feedsMap.get(art.sourceId)?.category || art.sourceCategory;
       return cat === localTableCategory;
     });
   }, [deduplicatedAll, feedsMap, localTableCategory]);
@@ -351,14 +353,19 @@ export default function TdfThreeTierFeed({
   };
 
   const renderCompactMeta = (art: DeduplicatedArticle) => {
-    const primarySource = art.groupedSources[0] || 'Medio TDF';
+    const sourcesLabel =
+      art.groupedSources.length > 1
+        ? `${art.groupedSources[0]} + ${art.groupedSources.slice(1).join(' + ')}`
+        : art.groupedSources[0] || 'Medio TDF';
     const compactTime = formatCompactTime(art.pubDate, nowMs);
     return (
       <div
         className="flex items-center gap-1.5 text-[12px] tabular-nums min-w-0"
         style={{ color: 'var(--color-text-secondary)' }}
       >
-        <span className="font-semibold truncate">{primarySource}</span>
+        <span className="font-semibold truncate" title={sourcesLabel}>
+          {art.groupedSources[0] || 'Medio TDF'}
+        </span>
         {art.groupedSources.length > 1 && (
           <span
             className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[12px] font-semibold shrink-0"
@@ -366,9 +373,10 @@ export default function TdfThreeTierFeed({
               backgroundColor: 'var(--color-surface-sunken)',
               color: 'var(--color-brand)',
             }}
-            title={`También en: ${art.groupedSources.slice(1).join(', ')}`}
+            title={`Fuentes agrupadas: ${art.groupedSources.join(' · ')}`}
           >
-            <Layers className="w-3 h-3" strokeWidth={1.5} />+{art.groupedSources.length - 1}
+            <Layers className="w-3 h-3" strokeWidth={1.5} />
+            <span>{art.groupedSources.length} fuentes</span>
           </span>
         )}
         <span aria-hidden="true">·</span>
@@ -390,8 +398,27 @@ export default function TdfThreeTierFeed({
         </section>
       )}
 
-      {/* REGISTRO DE ALERTAS ARCHIVADAS POR VENCIMIENTO TTL */}
-      {archivedAlerts.length > 0 && <TdfArchivedAlertsNotice archived={archivedAlerts} />}
+      {/* REGISTRO DE ARCHIVADO AUTOMÁTICO (ALERTAS TTL + NOTAS > 30 DÍAS) */}
+      {(archivedAlerts.length > 0 || archivedArticlesCount > 0) && (
+        <div className="space-y-2">
+          {archivedAlerts.length > 0 && <TdfArchivedAlertsNotice archived={archivedAlerts} />}
+          {archivedArticlesCount > 0 && (
+            <p
+              className="rounded-xl px-3.5 py-2 text-[12px] border tabular-nums"
+              style={{
+                backgroundColor: 'var(--color-surface-sunken)',
+                borderColor: 'var(--color-border-subtle)',
+                color: 'var(--color-text-secondary)',
+              }}
+            >
+              Archivado automático activo: {archivedArticlesCount}{' '}
+              {archivedArticlesCount === 1
+                ? 'nota archivada por superar 30 días de antigüedad.'
+                : 'notas archivadas por superar 30 días de antigüedad.'}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* ════════════════════════════════════════════════════════════════
           NIVEL 1 — DESTACADA (1 nota por franja horaria, imagen grande, 20-24px)
