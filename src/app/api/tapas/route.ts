@@ -178,23 +178,43 @@ async function scrapeWpCover(
   }
 }
 
-async function scrapePerfil(): Promise<string> {
-  const url = 'https://www.perfil.com/edicion-impresa';
+async function scrapePerfil(): Promise<ScrapeResult> {
+  const baseUrl = 'https://www.perfil.com';
+  const indexUrl = `${baseUrl}/edicion-impresa`;
+  const wrapProxy = (targetUrl: string) => `/api/tapas/image.jpg?url=${encodeURIComponent(targetUrl)}`;
+
   try {
-    const res = await fetchWithTimeout(url, {}, 4000);
+    const res = await fetchWithTimeout(indexUrl, {}, 4500);
     if (res.ok) {
-      const html = maybeUnescapeSlashes(await readTextLimited(res, 180_000));
-      const regex = /https:\/\/media\.perfil\.com\/prod\/images\/(?:embedded_image|topic|bloque)\/[^"'\s)(]+(?:portada|tapa)[^"'\s)(]*\.(?:webp|jpe?g|png)/gi;
-      const matches = html.match(regex);
-      if (matches && matches.length > 0) {
-        const preferred = matches.find((m) => m.includes('/embedded_image/')) || matches[0];
-        return preferred.replace(/\/(topic|bloque)\//, '/embedded_image/');
+      // El enlace al artículo diario "Descargá el diario PERFIL del..." y su portada aparecen cerca del byte ~17 KB
+      const html = await readTextLimited(res, 45_000);
+      const articleLinkMatch =
+        html.match(/href=["'](\/edicion-impresa\/descarga-el-diario-perfil-[^"']+)["']/i) ||
+        html.match(/href=["'](\/edicion-impresa\/[^"']*perfil[^"']+)["']/i);
+
+      if (articleLinkMatch && articleLinkMatch[1]) {
+        const articleUrl = `${baseUrl}${articleLinkMatch[1]}`;
+        const detailRes = await fetchWithTimeout(articleUrl, {}, 4500);
+        if (detailRes.ok) {
+          // El PDF completo oficial de la edición del día aparece cerca del byte ~222 KB
+          const detailHtml = await readTextLimited(detailRes, 250_000);
+          const pdfMatch = detailHtml.match(/https:\/\/media\.perfil\.com\/prod\/files\/file\/[^"'\s)(<>\\]+\.pdf/i);
+          if (pdfMatch && pdfMatch[0]) {
+            return { coverUrl: wrapProxy(pdfMatch[0]), url: articleUrl };
+          }
+        }
+      }
+
+      // Respaldo si la edición del día aún no tiene PDF embebido: portada JPG de mayor resolución en /edicion-impresa
+      const portadaMatch = html.match(/https:\/\/media\.perfil\.com\/prod\/images\/(?:featured|hero|embedded_image|topic|bloque)\/([^"'\s)(]+(?:portada|tapa)[^"'\s)(]*)\.(?:webp|jpe?g|png)/i);
+      if (portadaMatch && portadaMatch[1]) {
+        return `https://media.perfil.com/prod/images/original/${portadaMatch[1]}.jpg`;
       }
     }
   } catch {
-    // fallback below
+    // fallback abajo
   }
-  return getKioskoUrl('ar', 'ar_perfil');
+  return scrapeKiosko('https://es.kiosko.net/ar/np/ar_perfil.html', 'ar', 'ar_perfil');
 }
 
 function buildCronicaDailySlug(offsetDays = 0, prefix: 'tapas-del' | 'las-tapas-del' = 'tapas-del'): string {

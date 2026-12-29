@@ -67,11 +67,18 @@ function loadPdfJs(): Promise<any> {
 }
 
 async function renderPdfFirstPageToJpg(pdfUrl: string): Promise<{ objectUrl: string; blob: Blob } | null> {
+  let pdf: any = null;
   try {
     const pdfjsLib = await loadPdfJs();
     if (!pdfjsLib) return null;
-    const loadingTask = pdfjsLib.getDocument({ url: pdfUrl, disableAutoFetch: true, disableStream: false });
-    const pdf = await loadingTask.promise;
+    // disableStream + disableAutoFetch fuerza Range Requests (HTTP 206): solo descarga la Página 1, no todo el PDF
+    const loadingTask = pdfjsLib.getDocument({
+      url: pdfUrl,
+      disableAutoFetch: true,
+      disableStream: true,
+      rangeChunkSize: 65536,
+    });
+    pdf = await loadingTask.promise;
     const page = await pdf.getPage(1);
     const viewport = page.getViewport({ scale: 1.5 });
     const canvas = document.createElement('canvas');
@@ -88,6 +95,12 @@ async function renderPdfFirstPageToJpg(pdfUrl: string): Promise<{ objectUrl: str
   } catch (err) {
     console.warn('PDF cover render warning:', err);
     return null;
+  } finally {
+    try {
+      if (pdf) await pdf.destroy();
+    } catch {
+      // ignore cleanup errors
+    }
   }
 }
 
