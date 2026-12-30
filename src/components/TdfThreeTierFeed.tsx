@@ -25,6 +25,8 @@ import {
   Send,
   Layers,
   ArrowUp,
+  Bookmark,
+  BookmarkCheck,
 } from 'lucide-react';
 import type { Article, FeedSource } from '@/types';
 import {
@@ -86,6 +88,8 @@ interface TdfThreeTierFeedProps {
   syncTime: string;
   readArticleIds?: Set<string>;
   onMarkArticleRead?: (articleId: string) => void;
+  isArticleSaved?: (articleId: string) => boolean;
+  onToggleSaveArticle?: (article: Article) => void;
   showDailySummary?: boolean;
   onScrollToTop?: () => void;
 }
@@ -182,6 +186,8 @@ export default function TdfThreeTierFeed({
   onSelectArticle,
   readArticleIds,
   onMarkArticleRead,
+  isArticleSaved,
+  onToggleSaveArticle,
   onScrollToTop,
 }: TdfThreeTierFeedProps) {
   const [localReadIds, setLocalReadIds] = useState<Set<string>>(() => new Set());
@@ -503,6 +509,37 @@ export default function TdfThreeTierFeed({
                 {renderCompactMeta(featuredArticle)}
 
                 <div className="flex items-center gap-1 shrink-0">
+                  {onToggleSaveArticle && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleSaveArticle(featuredArticle);
+                      }}
+                      className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"
+                      style={{
+                        color: isArticleSaved?.(featuredArticle.id)
+                          ? 'var(--color-brand)'
+                          : 'var(--color-text-secondary)',
+                      }}
+                      aria-label={
+                        isArticleSaved?.(featuredArticle.id)
+                          ? 'Quitar de guardadas'
+                          : 'Guardar para leer más tarde'
+                      }
+                      title={
+                        isArticleSaved?.(featuredArticle.id)
+                          ? 'Guardada en Leer más tarde'
+                          : 'Guardar para leer más tarde'
+                      }
+                    >
+                      {isArticleSaved?.(featuredArticle.id) ? (
+                        <BookmarkCheck className="w-4 h-4" strokeWidth={1.5} />
+                      ) : (
+                        <Bookmark className="w-4 h-4" strokeWidth={1.5} />
+                      )}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={(e) => {
@@ -639,7 +676,36 @@ export default function TdfThreeTierFeed({
                             >
                               {titleText}
                             </h4>
-                            {renderCompactMeta(art)}
+                            <div className="flex items-center justify-between gap-1.5">
+                              {renderCompactMeta(art)}
+                              {onToggleSaveArticle && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onToggleSaveArticle(art);
+                                  }}
+                                  className="p-1 rounded-md shrink-0 cursor-pointer hover:opacity-80"
+                                  style={{
+                                    color: isArticleSaved?.(art.id)
+                                      ? 'var(--color-brand)'
+                                      : 'var(--color-text-secondary)',
+                                  }}
+                                  aria-label="Guardar para leer más tarde"
+                                  title={
+                                    isArticleSaved?.(art.id)
+                                      ? 'Guardada'
+                                      : 'Guardar para leer más tarde'
+                                  }
+                                >
+                                  {isArticleSaved?.(art.id) ? (
+                                    <BookmarkCheck className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                  ) : (
+                                    <Bookmark className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                  )}
+                                </button>
+                              )}
+                            </div>
                           </div>
                         </article>
                       );
@@ -901,20 +967,49 @@ export default function TdfThreeTierFeed({
                     </div>
                   </div>
 
-                  {art.link && (
-                    <a
-                      href={art.link}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={(e) => e.stopPropagation()}
-                      className="inline-flex items-center gap-1 text-[12px] font-semibold shrink-0 hover:underline self-start sm:self-center"
-                      style={{ color: 'var(--color-brand)' }}
-                      aria-label="Abrir nota original"
-                    >
-                      <span className="hidden md:inline">Fuente</span>
-                      <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
-                    </a>
-                  )}
+                  <div className="flex items-center gap-1.5 shrink-0 self-start sm:self-center">
+                    {onToggleSaveArticle && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleSaveArticle(art);
+                        }}
+                        className="p-1.5 rounded-lg cursor-pointer hover:opacity-80"
+                        style={{
+                          color: isArticleSaved?.(art.id)
+                            ? 'var(--color-brand)'
+                            : 'var(--color-text-secondary)',
+                        }}
+                        aria-label="Guardar para leer más tarde"
+                        title={
+                          isArticleSaved?.(art.id)
+                            ? 'Guardada'
+                            : 'Guardar para leer más tarde'
+                        }
+                      >
+                        {isArticleSaved?.(art.id) ? (
+                          <BookmarkCheck className="w-3.5 h-3.5" strokeWidth={1.5} />
+                        ) : (
+                          <Bookmark className="w-3.5 h-3.5" strokeWidth={1.5} />
+                        )}
+                      </button>
+                    )}
+                    {art.link && (
+                      <a
+                        href={art.link}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="inline-flex items-center gap-1 text-[12px] font-semibold shrink-0 hover:underline"
+                        style={{ color: 'var(--color-brand)' }}
+                        aria-label="Abrir nota original"
+                      >
+                        <span className="hidden md:inline">Fuente</span>
+                        <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
+                      </a>
+                    )}
+                  </div>
                 </div>
               );
             })}

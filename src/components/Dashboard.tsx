@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import type { Article, FeedSource } from '@/types';
-import { LayoutDashboard, Compass, Settings, Bookmark, Search, Cloud, ChevronRight, ChevronLeft, ChevronUp, ChevronDown, LayoutGrid, List, LayoutTemplate, X, ExternalLink, Plus, BookmarkCheck, Share2, MoreHorizontal, CheckCircle2, PlayCircle, Play, Pause, Flame, Send, MessageCircle, Map, MapPin, Car, ShieldAlert, Anchor, Plane, FileText, Bell, ShieldCheck, TrendingUp, Shield, ListFilter, Radio, Sun, Moon, Globe, Flag, AlertTriangle, Info, Newspaper, Eye, Check, Type, Download, Cpu, Trophy, Users, Briefcase, Landmark, Trees, RefreshCw, ArrowUp } from 'lucide-react';
+import { LayoutDashboard, Compass, Settings, Bookmark, Search, Cloud, ChevronRight, ChevronLeft, ChevronUp, ChevronDown, LayoutGrid, List, LayoutTemplate, X, ExternalLink, Plus, BookmarkCheck, Share2, MoreHorizontal, CheckCircle2, PlayCircle, Play, Pause, Flame, Send, MessageCircle, Map, MapPin, Car, ShieldAlert, Anchor, Plane, FileText, Bell, ShieldCheck, TrendingUp, Shield, ListFilter, Radio, Sun, Moon, Globe, Flag, AlertTriangle, Info, Newspaper, Eye, Check, Type, Download, Cpu, Trophy, Users, Briefcase, Landmark, Trees, RefreshCw, ArrowUp, Folder, BookOpen } from 'lucide-react';
 import { shareArticleToWhatsApp, shareArticleToTelegram, shareArticleToInstagram } from '@/utils/shareArticle';
 import TdfStickyStatusBar, { type CityWeatherSummary } from './TdfStickyStatusBar';
 import TdfThreeTierFeed from './TdfThreeTierFeed';
@@ -10,7 +10,13 @@ import TdfRoadStatusModule, { type AsyncLoadStatus } from './TdfRoadStatusModule
 import { TdfCriticalAlertBanner } from './TdfAlertSystem';
 import TdfDailySummaryCard from './TdfDailySummaryCard';
 import TdfAutomationCenter, { type OfficialSourceSyncItem } from './TdfAutomationCenter';
+import TdfGlobalSearchModal from './TdfGlobalSearchModal';
+import TdfSavedArticlesView from './TdfSavedArticlesView';
+import TdfNewsletterCard from './TdfNewsletterCard';
+import TdfSourcesDirectory from './TdfSourcesDirectory';
 import BoletinOficialIcon from './BoletinOficialIcon';
+import { useSavedArticles } from '@/hooks/useSavedArticles';
+import { useUserFolders } from '@/hooks/useUserFolders';
 import {
   applyEditorialDecisions,
   classifyArticleCategory,
@@ -465,8 +471,47 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
    const [showShipOverlay, setShowShipOverlay] = useState(true);
    const [showFlightOverlay, setShowFlightOverlay] = useState(true);
   
-   const { theme, setTheme } = useTheme();
+   const { theme, resolvedTheme, setTheme } = useTheme();
   const [mounted, setMounted] = React.useState(false);
+
+  // Fase 4: Guardadas ("Leer más tarde"), Carpetas personalizadas y Escala global de fuente
+  const {
+    savedArticles,
+    isArticleSaved,
+    toggleSaveArticle,
+    unsaveArticle,
+  } = useSavedArticles();
+  const {
+    folders: userFolders,
+    createFolder,
+    deleteFolder,
+    toggleArticleInFolder,
+    articleMatchesFolder,
+    getFoldersForArticle,
+  } = useUserFolders();
+  const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
+  const [showNewFolderForm, setShowNewFolderForm] = useState<boolean>(false);
+  const [newFolderName, setNewFolderName] = useState<string>('');
+  const [newFolderKeywords, setNewFolderKeywords] = useState<string>('');
+  const [globalFontScale, setGlobalFontScale] = useState<'compact' | 'normal' | 'large' | 'xlarge'>('normal');
+
+  const applyFontScale = React.useCallback((scale: 'compact' | 'normal' | 'large' | 'xlarge') => {
+    setGlobalFontScale(scale);
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-font-scale', scale);
+    }
+    try {
+      localStorage.setItem('wikiapp_tdf_font_scale', scale);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const cycleGlobalFontScale = React.useCallback(() => {
+    const order: Array<'compact' | 'normal' | 'large' | 'xlarge'> = ['compact', 'normal', 'large', 'xlarge'];
+    const idx = order.indexOf(globalFontScale);
+    applyFontScale(order[(idx + 1) % order.length]);
+  }, [globalFontScale, applyFontScale]);
   const [syncTime, setSyncTime] = useState('');
   const [activeShiftDay, setActiveShiftDay] = useState<number>(() => {
     const now = new Date();
@@ -816,8 +861,23 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
 
   React.useEffect(() => {
     setMounted(true);
-    setTheme('light');
     setSyncTime(new Date().toLocaleTimeString());
+
+    // Restaurar escala de fuente global
+    try {
+      const savedFs = localStorage.getItem('wikiapp_tdf_font_scale') as
+        | 'compact'
+        | 'normal'
+        | 'large'
+        | 'xlarge'
+        | null;
+      if (savedFs && ['compact', 'normal', 'large', 'xlarge'].includes(savedFs)) {
+        setGlobalFontScale(savedFs);
+        document.documentElement.setAttribute('data-font-scale', savedFs);
+      }
+    } catch {
+      // ignore
+    }
 
     // Restaurar última selección persistida por el usuario (Ciudad y Categoría)
     let hasSavedManualCity = false;
@@ -1057,6 +1117,14 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
         });
     }
 
+    // Custom user folder filter (Fase 4 #1)
+    if (activeFolderId) {
+        const folder = userFolders.find((f) => f.id === activeFolderId);
+        if (folder) {
+            result = result.filter((a) => articleMatchesFolder(folder, a));
+        }
+    }
+
     // Content blocklist
     if (blocklist.length > 0) {
         result = result.filter(a => {
@@ -1083,7 +1151,7 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
       const timeB = new Date(b.pubDate).getTime() || 0;
       return timeB - timeA;
     });
-  }, [archivedArticlesSummary.active, search, feedsMap, activeScope, activeCategory, blocklist]);
+  }, [archivedArticlesSummary.active, search, feedsMap, activeScope, activeCategory, activeFolderId, userFolders, articleMatchesFolder, blocklist]);
 
   // Notas locales deduplicadas para el Resumen automático del día (3-5 notas)
   const dailySummaryLocalStories = useMemo(() => {
@@ -1297,8 +1365,10 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
         <nav className="flex-1 w-full space-y-1 overflow-y-auto scrollbar-hide py-2 px-2">
           {[
             { id: 'home', icon: LayoutDashboard, label: 'Información al día', sub: 'Inicio TDF' },
-            { id: 'explore', icon: Newspaper, label: 'Fuentes de Noticias', sub: 'Medios' },
-            { id: 'instagram', icon: Share2, label: 'Redes Sociales', sub: 'Multiplataforma' },
+            { id: 'saved', icon: Bookmark, label: `Leer más tarde (${savedArticles.length})`, sub: 'Guardadas' },
+            { id: 'directory', icon: BookOpen, label: 'Directorio de Fuentes', sub: `${feeds.length} medios` },
+            { id: 'explore', icon: Newspaper, label: 'Fuentes de Noticias', sub: 'RSS en vivo' },
+            { id: 'instagram', icon: Share2, label: 'Redes Sociales', sub: 'Cuentas TDF' },
             { id: 'boletines', icon: BoletinOficialIcon, label: 'Digesto y Boletines', sub: 'Oficial' },
             { id: 'weather', icon: Cloud, label: 'Clima y Alertas', sub: 'Meteorología' },
             { id: 'guia', icon: Map, label: 'Guía Fueguina', sub: 'Senderos y Servicios' },
@@ -1371,107 +1441,153 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                       </div>
                    </div>
                 </div>
-                <div className="flex items-center gap-1.5 md:gap-2.5 flex-shrink-0">
-                    {/* Acciones principales unificadas con tokens de marca */}
-                    {(activeTab === 'home' || activeTab === 'explore') && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => setActiveTab('instagram')}
-                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-semibold transition-colors cursor-pointer border shrink-0"
-                          style={{
-                            backgroundColor: 'var(--color-surface-sunken)',
-                            color: 'var(--color-brand)',
-                            borderColor: 'var(--color-border-subtle)',
-                          }}
-                          title="Explorar Redes Sociales y Cuentas Públicas"
-                        >
-                          <Share2 className="w-4 h-4" strokeWidth={1.5} />
-                          <span className="hidden sm:inline">Redes</span>
-                        </button>
+                <div className="flex items-center gap-1.5 md:gap-2 flex-shrink-0 flex-wrap justify-end">
+                    {/* Búsqueda global histórica (Ctrl+K) */}
+                    <button
+                      type="button"
+                      onClick={() => setShowSearchModal(true)}
+                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[12px] font-semibold transition-colors cursor-pointer border shrink-0"
+                      style={{
+                        backgroundColor: 'var(--color-surface-sunken)',
+                        color: 'var(--color-brand)',
+                        borderColor: 'var(--color-border-subtle)',
+                      }}
+                      title="Búsqueda global en todo el histórico (Ctrl+K)"
+                    >
+                      <Search className="w-4 h-4" strokeWidth={1.5} />
+                      <span className="hidden sm:inline">Buscar</span>
+                    </button>
 
-                        <button
-                          type="button"
-                          onClick={() => setShowTapasModal(true)}
-                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-semibold transition-colors cursor-pointer border shrink-0"
-                          style={{
-                            backgroundColor: 'var(--color-surface-sunken)',
-                            color: 'var(--color-brand)',
-                            borderColor: 'var(--color-border-subtle)',
-                          }}
-                          title="Ver Tapas de Diarios"
-                        >
-                          <Newspaper className="w-4 h-4" strokeWidth={1.5} />
-                          <span>Tapas</span>
-                        </button>
-
-                        <div className="relative flex items-center shrink-0">
-                          {isSearchOpen ? (
-                            <div className="relative flex items-center">
-                              <Search
-                                className="absolute left-3 w-4 h-4 pointer-events-none"
-                                strokeWidth={1.5}
-                                style={{ color: 'var(--color-brand)' }}
-                              />
-                              <input
-                                type="text"
-                                autoFocus
-                                placeholder="Buscar noticias..."
-                                value={search}
-                                onChange={(e) => setSearch(e.target.value)}
-                                className="w-44 sm:w-60 rounded-xl py-1.5 pl-9 pr-7 text-[14px] focus:outline-none transition-all border"
-                                style={{
-                                  backgroundColor: 'var(--color-surface-elevated)',
-                                  borderColor: 'var(--color-brand)',
-                                  color: 'var(--color-text-primary)',
-                                }}
-                              />
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setIsSearchOpen(false);
-                                  setSearch('');
-                                }}
-                                className="absolute right-2 p-0.5 text-[12px] font-semibold cursor-pointer"
-                                style={{ color: 'var(--color-text-secondary)' }}
-                                title="Cerrar búsqueda"
-                                aria-label="Cerrar búsqueda"
-                              >
-                                <X className="w-3.5 h-3.5" strokeWidth={1.5} />
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setIsSearchOpen(true)}
-                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-semibold transition-colors cursor-pointer border shrink-0"
-                              style={
-                                search
-                                  ? {
-                                      backgroundColor: 'var(--color-brand)',
-                                      color: 'var(--color-text-on-brand)',
-                                      borderColor: 'var(--color-brand)',
-                                    }
-                                  : {
-                                      backgroundColor: 'var(--color-surface-sunken)',
-                                      color: 'var(--color-brand)',
-                                      borderColor: 'var(--color-border-subtle)',
-                                    }
+                    {/* Botón Guardar / Leer más tarde con contador de pendientes */}
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab(activeTab === 'saved' ? 'home' : 'saved')}
+                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[12px] font-semibold transition-colors cursor-pointer border shrink-0"
+                      style={
+                        activeTab === 'saved'
+                          ? {
+                              backgroundColor: 'var(--color-brand)',
+                              color: 'var(--color-text-on-brand)',
+                              borderColor: 'var(--color-brand)',
+                            }
+                          : {
+                              backgroundColor: 'var(--color-surface-sunken)',
+                              color: 'var(--color-brand)',
+                              borderColor: 'var(--color-border-subtle)',
+                            }
+                      }
+                      title="Ver notas guardadas para leer más tarde"
+                    >
+                      <Bookmark className="w-4 h-4" strokeWidth={1.5} />
+                      <span className="hidden md:inline">Guardadas</span>
+                      <span
+                        className="px-1.5 py-0.2 rounded-full text-[11px] font-bold tabular-nums"
+                        style={
+                          activeTab === 'saved'
+                            ? { backgroundColor: 'rgba(255,255,255,0.2)', color: '#ffffff' }
+                            : {
+                                backgroundColor: 'var(--color-brand)',
+                                color: 'var(--color-text-on-brand)',
                               }
-                              title="Buscar en el flujo de noticias"
-                            >
-                              <Search className="w-4 h-4" strokeWidth={1.5} />
-                              <span>Buscar</span>
-                            </button>
-                          )}
-                        </div>
-                      </>
-                    )}
+                        }
+                      >
+                        {savedArticles.length}
+                      </span>
+                    </button>
+
+                    {/* Directorio de fuentes */}
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab(activeTab === 'directory' ? 'home' : 'directory')}
+                      className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[12px] font-semibold transition-colors cursor-pointer border shrink-0"
+                      style={
+                        activeTab === 'directory'
+                          ? {
+                              backgroundColor: 'var(--color-brand)',
+                              color: 'var(--color-text-on-brand)',
+                              borderColor: 'var(--color-brand)',
+                            }
+                          : {
+                              backgroundColor: 'var(--color-surface-sunken)',
+                              color: 'var(--color-brand)',
+                              borderColor: 'var(--color-border-subtle)',
+                            }
+                      }
+                      title="Directorio navegable de fuentes"
+                    >
+                      <BookOpen className="w-4 h-4" strokeWidth={1.5} />
+                      <span className="hidden lg:inline">Fuentes</span>
+                    </button>
+
+                    {/* Tapas */}
+                    <button
+                      type="button"
+                      onClick={() => setShowTapasModal(true)}
+                      className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[12px] font-semibold transition-colors cursor-pointer border shrink-0"
+                      style={{
+                        backgroundColor: 'var(--color-surface-sunken)',
+                        color: 'var(--color-brand)',
+                        borderColor: 'var(--color-border-subtle)',
+                      }}
+                      title="Ver Tapas de Diarios"
+                    >
+                      <Newspaper className="w-4 h-4" strokeWidth={1.5} />
+                      <span>Tapas</span>
+                    </button>
+
+                    {/* Tamaño de fuente global ajustable */}
+                    <button
+                      type="button"
+                      onClick={cycleGlobalFontScale}
+                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[12px] font-semibold transition-colors cursor-pointer border shrink-0 tabular-nums"
+                      style={{
+                        backgroundColor: 'var(--color-surface-sunken)',
+                        color: 'var(--color-text-primary)',
+                        borderColor: 'var(--color-border-subtle)',
+                      }}
+                      title={`Tamaño de fuente actual: ${globalFontScale}. Clic para ajustar.`}
+                      aria-label="Cambiar tamaño de fuente"
+                    >
+                      <Type className="w-3.5 h-3.5" strokeWidth={1.5} />
+                      <span>
+                        {globalFontScale === 'compact'
+                          ? 'A-'
+                          : globalFontScale === 'normal'
+                          ? 'A'
+                          : globalFontScale === 'large'
+                          ? 'A+'
+                          : 'A++'}
+                      </span>
+                    </button>
+
+                    {/* Modo oscuro real (tema completo) */}
+                    <button
+                      type="button"
+                      onClick={() => setTheme((resolvedTheme || theme) === 'dark' ? 'light' : 'dark')}
+                      className="flex items-center justify-center p-1.5 rounded-xl transition-colors cursor-pointer border shrink-0"
+                      style={{
+                        backgroundColor: 'var(--color-surface-sunken)',
+                        color: 'var(--color-text-primary)',
+                        borderColor: 'var(--color-border-subtle)',
+                      }}
+                      title={
+                        mounted && (resolvedTheme || theme) === 'dark'
+                          ? 'Cambiar a modo claro'
+                          : 'Cambiar a modo oscuro'
+                      }
+                      aria-label="Alternar modo claro u oscuro"
+                    >
+                      {mounted && (resolvedTheme || theme) === 'dark' ? (
+                        <Sun className="w-4 h-4" strokeWidth={1.5} />
+                      ) : (
+                        <Moon className="w-4 h-4" strokeWidth={1.5} />
+                      )}
+                    </button>
 
                     <button
                       type="button"
                       onClick={() => window.dispatchEvent(new CustomEvent('open-pwa-install-modal'))}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-semibold transition-colors cursor-pointer border shrink-0"
+                      className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[12px] font-semibold transition-colors cursor-pointer border shrink-0"
                       style={{
                         backgroundColor: 'var(--color-brand)',
                         color: 'var(--color-text-on-brand)',
@@ -1480,35 +1596,7 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                       title="Instalar WikiApp TDF en tu dispositivo"
                     >
                       <Download className="w-4 h-4" strokeWidth={1.5} />
-                      <span className="hidden xs:inline">App</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={() => {
-                          triggerOriginSync();
-                          fetchPharmacies();
-                          fetchRoads();
-                          fetchSmnTdfAlerts();
-                        }}
-                        className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl border transition-colors cursor-pointer group"
-                        style={{
-                          backgroundColor: 'var(--color-surface-sunken)',
-                          borderColor: 'var(--color-border-subtle)',
-                        }}
-                        title="Actualización automática activa. Clic para sincronizar ahora."
-                    >
-                        <RefreshCw
-                          className={`w-3.5 h-3.5 ${isOriginSyncing ? 'animate-spin' : ''}`}
-                          strokeWidth={1.5}
-                          style={{ color: 'var(--color-brand)' }}
-                        />
-                        <span
-                          className="text-[12px] font-semibold tabular-nums"
-                          style={{ color: 'var(--color-text-secondary)' }}
-                        >
-                          {isOriginSyncing ? 'Sincronizando...' : (syncTime ? syncTime.slice(0, 5) + ' hs' : '...')}
-                        </span>
+                      <span className="hidden lg:inline">App</span>
                     </button>
                 </div>
             </div>
@@ -1563,11 +1651,14 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
             <div className="max-w-[1440px] mx-auto flex items-center gap-1.5 overflow-x-auto scrollbar-hide">
               <button
                 type="button"
-                aria-pressed={activeCategory === 'all'}
-                onClick={() => handleSelectCategory('all')}
+                aria-pressed={activeCategory === 'all' && !activeFolderId}
+                onClick={() => {
+                  setActiveFolderId(null);
+                  handleSelectCategory('all');
+                }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 border"
                 style={
-                  activeCategory === 'all'
+                  activeCategory === 'all' && !activeFolderId
                     ? {
                         backgroundColor: 'var(--color-brand)',
                         color: 'var(--color-text-on-brand)',
@@ -1587,13 +1678,16 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
               {availableCategories.map((cat) => {
                 const trans = categoryTranslations[cat] || { label: cat, Icon: Compass };
                 const CatIcon = trans.Icon;
-                const isSelected = activeCategory === cat;
+                const isSelected = activeCategory === cat && !activeFolderId;
                 return (
                   <button
                     key={cat}
                     type="button"
                     aria-pressed={isSelected}
-                    onClick={() => handleSelectCategory(cat)}
+                    onClick={() => {
+                      setActiveFolderId(null);
+                      handleSelectCategory(cat);
+                    }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 border"
                     style={
                       isSelected
@@ -1614,7 +1708,136 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                   </button>
                 );
               })}
+
+              {/* Separador y Carpetas / Etiquetas personalizadas (Fase 4 #1) */}
+              <span
+                className="h-5 w-px mx-1 shrink-0"
+                style={{ backgroundColor: 'var(--color-border-subtle)' }}
+                aria-hidden="true"
+              />
+
+              {userFolders.map((folder) => {
+                const isActive = activeFolderId === folder.id;
+                return (
+                  <div key={folder.id} className="inline-flex items-center shrink-0">
+                    <button
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() => {
+                        setActiveFolderId((prev) => (prev === folder.id ? null : folder.id));
+                        handleSelectCategory('all');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[12px] font-semibold whitespace-nowrap border transition-colors cursor-pointer"
+                      style={
+                        isActive
+                          ? {
+                              backgroundColor: 'var(--color-accent)',
+                              color: 'var(--color-text-on-brand)',
+                              borderColor: 'var(--color-accent)',
+                            }
+                          : {
+                              backgroundColor: 'var(--color-bg)',
+                              color: 'var(--color-brand)',
+                              borderColor: 'var(--color-border-subtle)',
+                            }
+                      }
+                      title={
+                        folder.keywords.length > 0
+                          ? `Carpeta personalizada · Palabras clave: ${folder.keywords.join(', ')}`
+                          : 'Carpeta personalizada'
+                      }
+                    >
+                      <Folder className="w-3.5 h-3.5" strokeWidth={1.5} />
+                      <span>{folder.name}</span>
+                    </button>
+                  </div>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => setShowNewFolderForm((p) => !p)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[12px] font-semibold whitespace-nowrap border border-dashed cursor-pointer shrink-0"
+                style={{
+                  borderColor: 'var(--color-border-hover)',
+                  color: 'var(--color-text-secondary)',
+                }}
+                title="Crear carpeta o etiqueta personalizada"
+              >
+                <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <span>Carpeta</span>
+              </button>
             </div>
+
+            {/* Formulario compacto para crear/administrar carpetas personalizadas */}
+            {showNewFolderForm && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const created = createFolder(newFolderName, newFolderKeywords);
+                  if (created) {
+                    setNewFolderName('');
+                    setNewFolderKeywords('');
+                    setShowNewFolderForm(false);
+                    setActiveFolderId(created.id);
+                  }
+                }}
+                className="max-w-[1440px] mx-auto mt-2 pt-2 border-t flex flex-wrap items-center gap-2"
+                style={{ borderColor: 'var(--color-border-subtle)' }}
+              >
+                <input
+                  type="text"
+                  required
+                  value={newFolderName}
+                  onChange={(e) => setNewFolderName(e.target.value)}
+                  placeholder="Nombre (ej. Mi barrio, Escuela)"
+                  className="px-2.5 py-1.5 rounded-lg text-[12px] border focus:outline-none w-48"
+                  style={{
+                    backgroundColor: 'var(--color-bg)',
+                    borderColor: 'var(--color-border-subtle)',
+                    color: 'var(--color-text-primary)',
+                  }}
+                />
+                <input
+                  type="text"
+                  value={newFolderKeywords}
+                  onChange={(e) => setNewFolderKeywords(e.target.value)}
+                  placeholder="Palabras clave opcionales (separadas por coma)"
+                  className="px-2.5 py-1.5 rounded-lg text-[12px] border focus:outline-none flex-1 min-w-[200px]"
+                  style={{
+                    backgroundColor: 'var(--color-bg)',
+                    borderColor: 'var(--color-border-subtle)',
+                    color: 'var(--color-text-primary)',
+                  }}
+                />
+                <button
+                  type="submit"
+                  className="px-3 py-1.5 rounded-lg text-[12px] font-semibold cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--color-brand)',
+                    color: 'var(--color-text-on-brand)',
+                  }}
+                >
+                  Crear
+                </button>
+                {activeFolderId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      deleteFolder(activeFolderId);
+                      setActiveFolderId(null);
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg text-[12px] font-semibold border cursor-pointer"
+                    style={{
+                      color: 'var(--color-alert-critical)',
+                      borderColor: 'var(--color-alert-critical-border)',
+                    }}
+                  >
+                    Eliminar activa
+                  </button>
+                )}
+              </form>
+            )}
           </nav>
         )}
 
@@ -1693,7 +1916,10 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                         selectedCity={selectedTdfCity}
                         activeCategory={activeCategory}
                         availableCategories={availableCategories}
-                        onSelectCategory={handleSelectCategory}
+                        onSelectCategory={(cat) => {
+                          setActiveFolderId(null);
+                          handleSelectCategory(cat);
+                        }}
                         activeAlerts={activeTdfAlerts}
                         infoAlerts={infoTdfAlerts}
                         archivedAlerts={archivedTdfAlerts}
@@ -1703,6 +1929,8 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                         syncTime={syncTime}
                         readArticleIds={readArticleIds}
                         onMarkArticleRead={markArticleRead}
+                        isArticleSaved={isArticleSaved}
+                        onToggleSaveArticle={(art) => toggleSaveArticle(art)}
                         showDailySummary={true}
                         onScrollToTop={handleScrollFeedToTop}
                       />
@@ -1721,16 +1949,43 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                     />
                   )}
 
-                  {/* 4. UN SOLO MÓDULO DE REDES SOCIALES CON SCROLL VERTICAL ESTILO INOREADER Y SYNC EN VIVO */}
+                  {/* 4. UN SOLO MÓDULO DE REDES SOCIALES CON PESTAÑAS POR CUENTA + NEWSLETTER */}
                   {activeTab === 'home' && (
-                    <HomeInstagramSection
-                      articles={articles}
-                      onViewFullFeed={() => setActiveTab('instagram')}
-                      onArticlesSynced={handleSocialArticlesSynced}
-                    />
+                    <>
+                      <HomeInstagramSection
+                        articles={articles}
+                        onViewFullFeed={() => setActiveTab('instagram')}
+                        onArticlesSynced={handleSocialArticlesSynced}
+                      />
+                      <TdfNewsletterCard selectedCity={selectedTdfCity} />
+                    </>
                   )}
                 </div>
             )}
+
+                  {/* LEER MÁS TARDE (FASE 4 #3) */}
+                  {activeTab === 'saved' && (
+                    <TdfSavedArticlesView
+                      savedArticles={savedArticles}
+                      folders={userFolders}
+                      getFoldersForArticle={getFoldersForArticle}
+                      onToggleArticleInFolder={toggleArticleInFolder}
+                      onUnsave={unsaveArticle}
+                      onSelectArticle={setSelectedArticle}
+                    />
+                  )}
+
+                  {/* DIRECTORIO DE FUENTES (FASE 4 #6) */}
+                  {activeTab === 'directory' && (
+                    <TdfSourcesDirectory
+                      feeds={feeds}
+                      articles={articles}
+                      onFilterBySource={(sourceName) => {
+                        setSearch(sourceName);
+                        setActiveTab('home');
+                      }}
+                    />
+                  )}
 
                   {/* 4. WEATHER DASHBOARD */}
                   {activeTab === 'weather' && <WeatherDashboard />}
@@ -2477,65 +2732,17 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
       {/* 4. MODAL LECTOR */}
       {/* 5. OVERLAYS & HUD */}
       
-      {/* GLOBAL SEARCH MODAL (Cmd+K) */}
-      <AnimatePresence>
-        {showSearchModal && (
-          <motion.div 
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[100] flex items-start justify-center pt-[15vh] px-4 bg-slate-900/40 backdrop-blur-sm"
-            onClick={() => setShowSearchModal(false)}
-          >
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.95, y: -20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: -20 }}
-              className="w-full max-w-2xl bg-white dark:bg-[#121212] rounded-[2.5rem] shadow-2xl border border-slate-200 dark:border-white/10 overflow-hidden"
-              onClick={e => e.stopPropagation()}
-            >
-              <div className="relative p-6 border-b border-slate-200 dark:border-white/5">
-                <Search className="absolute left-10 top-1/2 -translate-y-1/2 w-6 h-6 text-blue-500" />
-                <input 
-                  autoFocus
-                  type="text" 
-                  placeholder="Comando rápido: Busca cualquier noticia..." 
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  className="w-full bg-slate-100 dark:bg-white/5 border-none rounded-2xl py-5 pl-14 pr-6 text-xl font-medium text-slate-800 dark:text-white placeholder:text-slate-400 focus:ring-0"
-                />
-                <div className="absolute right-10 top-1/2 -translate-y-1/2 px-2 py-1 bg-slate-200 dark:bg-white/10 rounded-md text-[10px] font-black text-slate-500 uppercase">ESC</div>
-              </div>
-              <div className="max-h-[50vh] overflow-y-auto p-4 custom-scrollbar">
-                {search.length > 0 ? (
-                  <div className="space-y-2">
-                    {filteredArticles.slice(0, 10).map(article => (
-                      <div 
-                        key={article.id} 
-                        onClick={() => { setSelectedArticle(article); setShowSearchModal(false); }}
-                        className="p-4 hover:bg-blue-600/10 rounded-2xl cursor-pointer transition-all border border-transparent hover:border-blue-500/20 group"
-                      >
-                        <h4 className="text-sm font-bold text-slate-800 dark:text-gray-200 group-hover:text-blue-500 transition-colors">{article.title}</h4>
-                        <span className="text-[10px] font-black uppercase text-slate-400 tracking-widest mt-1 block">{(feedsMap.get(article.sourceId)?.name || 'Fuente')}</span>
-                      </div>
-                    ))}
-                    {filteredArticles.length === 0 && (
-                      <div className="p-12 text-center">
-                        <p className="text-slate-500">No se encontraron resultados para "{search}"</p>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className="p-12 text-center opacity-40">
-                    <LayoutDashboard className="w-12 h-12 mx-auto mb-4" />
-                    <p className="text-sm font-bold uppercase tracking-[0.3em]">Buscador de Inteligencia</p>
-                  </div>
-                )}
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {/* BÚSQUEDA GLOBAL HISTÓRICA (Ctrl+K — FASE 4 #2) */}
+      <TdfGlobalSearchModal
+        isOpen={showSearchModal}
+        onClose={() => setShowSearchModal(false)}
+        allArticles={articles}
+        feedsMap={feedsMap}
+        initialQuery={search}
+        onSelectArticle={setSelectedArticle}
+        isArticleSaved={isArticleSaved}
+        onToggleSave={(art) => toggleSaveArticle(art)}
+      />
 
 
       <AnimatePresence>
@@ -2644,6 +2851,31 @@ export default function Dashboard({ initialArticles, feeds }: { initialArticles:
                       A++
                     </button>
                   </div>
+
+                  {/* Guardar para leer más tarde (Fase 4 #3) */}
+                  <button
+                    type="button"
+                    onClick={() => toggleSaveArticle(selectedArticle)}
+                    className="p-2 rounded-xl transition-colors cursor-pointer"
+                    style={{
+                      color: isArticleSaved(selectedArticle.id)
+                        ? 'var(--color-brand)'
+                        : 'var(--color-text-secondary)',
+                      backgroundColor: 'var(--color-surface-sunken)',
+                    }}
+                    title={
+                      isArticleSaved(selectedArticle.id)
+                        ? 'Quitar de Leer más tarde'
+                        : 'Guardar para leer más tarde'
+                    }
+                    aria-label="Guardar para leer más tarde"
+                  >
+                    {isArticleSaved(selectedArticle.id) ? (
+                      <BookmarkCheck className="w-4 h-4" strokeWidth={1.5} />
+                    ) : (
+                      <Bookmark className="w-4 h-4" strokeWidth={1.5} />
+                    )}
+                  </button>
 
                   {/* Botón enlace externo */}
                   <a 
