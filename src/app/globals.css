@@ -68,22 +68,50 @@
   --color-bg: #10161C;
   --color-surface-primary: var(--color-bg);
   --color-surface-elevated: #172029;
-  --color-surface-sunken: #1D2833;
+  --color-surface-sunken: #1F2B37;
   --color-text-primary: #F3F4F6;
   --color-text-secondary: #9CA3AF;
   --color-text-tertiary: #9CA3AF;
-  --color-border-subtle: #273442;
-  --color-border-hover: #3B4D61;
+  --color-text-on-brand: #FFFFFF;
+  --color-border-subtle: #2A3847;
+  --color-border-hover: #3F5368;
 
-  --color-alert-critical-bg: #2E1514;
-  --color-alert-critical-border: #7F261D;
-  --color-alert-warning-bg: #2C2111;
-  --color-alert-warning-border: #8A5D1A;
+  /* Contraste accesible en modo oscuro manteniendo identidad azul austral / celeste glaciar */
+  --color-brand: #2B6D94;
+  --color-brand-hover: #3781AC;
+  --color-accent: #5FA8D3;
+
+  --color-alert-critical: #E05A4B;
+  --color-alert-critical-bg: #2C1514;
+  --color-alert-critical-border: #7F2D24;
+  --color-alert-warning: #E8A33D;
+  --color-alert-warning-bg: #2B2010;
+  --color-alert-warning-border: #855B19;
   --color-alert-warning-text: #F6C677;
-  --color-alert-info-bg: #112927;
-  --color-alert-info-border: #1E6B62;
-  --color-status-ok-bg: #112927;
-  --color-status-ok-border: #1E6B62;
+  --color-alert-info: #3CB9AA;
+  --color-alert-info-bg: #112A27;
+  --color-alert-info-border: #1F6E65;
+  --color-status-ok: #3CB9AA;
+  --color-status-ok-bg: #112A27;
+  --color-status-ok-border: #1F6E65;
+}
+
+html.dark {
+  color-scheme: dark;
+}
+
+/* Tamaño de fuente global ajustable por el usuario (Fase 4 #4) */
+html[data-font-scale="compact"] {
+  font-size: 14.5px;
+}
+html[data-font-scale="normal"] {
+  font-size: 16px;
+}
+html[data-font-scale="large"] {
+  font-size: 17.5px;
+}
+html[data-font-scale="xlarge"] {
+  font-size: 19px;
 }
 
 @theme inline {

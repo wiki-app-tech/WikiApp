@@ -53,7 +53,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="es" className="light" style={{ colorScheme: "light" }} suppressHydrationWarning>
+    <html lang="es" suppressHydrationWarning>
       <head>
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -68,6 +68,12 @@ export default function RootLayout({
                 e.preventDefault();
                 window.__deferredPwaPrompt = e;
               });
+              try {
+                var fs = localStorage.getItem('wikiapp_tdf_font_scale');
+                if (fs === 'compact' || fs === 'normal' || fs === 'large' || fs === 'xlarge') {
+                  document.documentElement.setAttribute('data-font-scale', fs);
+                }
+              } catch (e) {}
             `,
           }}
         />
