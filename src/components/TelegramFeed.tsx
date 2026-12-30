@@ -146,7 +146,7 @@ export default function TelegramFeed({ articles = [], onSelectArticle }: Telegra
   // Estados del Slider Lateral
   const sliderRef = useRef<HTMLDivElement>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [isAutoPlay, setIsAutoPlay] = useState(false);
+  const [isAutoPlay, setIsAutoPlay] = useState(true);
   const [isHovered, setIsHovered] = useState(false);
   const [viewMode, setViewMode] = useState<'slider' | 'grid'>('slider');
 
@@ -172,16 +172,43 @@ export default function TelegramFeed({ articles = [], onSelectArticle }: Telegra
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Comunicados institucionales locales (el estado de rutas ahora vive únicamente en TdfRoadStatusModule)
+  // Alertas oficiales simuladas/reales de Tierra del Fuego
   const alerts: TelegramMessage[] = [
+    {
+      id: 1,
+      date: '2026-09-30',
+      time: '09:30',
+      sender: 'Defensa Civil TDF',
+      category: 'clima',
+      content: '⚠️ ALERTA METEOROLÓGICA: Se registran ráfagas intensas superiores a 85 km/h en el área del Canal Beagle y zona centro. Se solicita precaución extrema en la vía pública y asegurar chapas o estructuras de obra.',
+      isImportant: true
+    },
+    {
+      id: 2,
+      date: '2026-09-30',
+      time: '08:15',
+      sender: 'Vialidad Provincial TDF',
+      category: 'transito',
+      content: '🚗 ESTADO DE RUTA 3: Calzada transitable con extrema precaución entre Tolhuin y Ushuaia (Paso Garibaldi). Presencia de lloviznas y escarcha en zonas de sombra. Equipos de control apostados en ruta.',
+      isImportant: false
+    },
     {
       id: 3,
       date: '2026-09-29',
       time: '18:45',
       sender: 'Gobierno de Tierra del Fuego',
       category: 'institucional',
-      content: 'COMUNICADO OFICIAL: Apertura de la inscripción online al Programa Provincial de Becas Universitarias y Terciarias. Consultá requisitos y documentación en el sitio oficial del Ministerio de Educación.',
+      content: '📢 COMUNICADO OFICIAL: Apertura de la inscripción online al Programa Provincial de Becas Universitarias y Terciarias. Consultá requisitos y documentación en el sitio oficial del Ministerio de Educación.',
       isImportant: false
+    },
+    {
+      id: 4,
+      date: '2026-09-29',
+      time: '15:20',
+      sender: 'Defensa Civil Ushuaia',
+      category: 'seguridad',
+      content: '🚨 ATENCIÓN CIUDADANA: Se recuerda la vigencia de la prohibición de encendido de fuego en zonas boscosas no habilitadas por el Plan Provincial de Manejo del Fuego. Denuncias preventivas al 103 o 911.',
+      isImportant: true
     }
   ];
 

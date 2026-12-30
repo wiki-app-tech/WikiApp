@@ -1,28 +1,20 @@
-name: WikiApp TDF Scheduled Official Sync
+name: MediosWiki 15-Min Updater Cron
 
 on:
   schedule:
-    # Sincronización programada cada 15 minutos
+    # Se ejecuta cada 15 minutos (ej: 0, 15, 30, 45)
     - cron: '*/15 * * * *'
+  # Permite ejecutarlo manualmente desde la pestaña Actions en GitHub
   workflow_dispatch:
 
 jobs:
-  scheduled_sync:
-    name: Revalidate Feeds & Sync Official Sources
+  cron_revalidate:
+    name: Ping Next.js App for RSS Refresh
     runs-on: ubuntu-latest
     steps:
-      - name: Revalidar portada RSS y sincronizar fuentes oficiales (Vialidad, Farmacias, SMN)
+      - name: Llama al API de Revalidación en Cloudflare / Next.js
+        # Asegúrate de colocar tu URL real de producción en Cloudflare (secret PRODUCTION_URL)
         run: |
-          BASE_URL="${{ secrets.PRODUCTION_URL }}"
-          if [ -z "$BASE_URL" ]; then
-            BASE_URL="https://wikiapp.medioswiki.workers.dev"
-          fi
-          SECRET="${{ secrets.REVALIDATE_SECRET }}"
-          if [ -z "$SECRET" ]; then
-            SECRET="wiki"
-          fi
-          echo "Syncing $BASE_URL ..."
-          curl -fsS "$BASE_URL/api/revalidate?secret=$SECRET" || echo "Revalidate warning"
-          echo ""
-          curl -fsS "$BASE_URL/api/official-sync" || echo "Official sync warning"
-          echo ""
+          URL="${{ secrets.PRODUCTION_URL }}/api/revalidate?secret=${{ secrets.REVALIDATE_SECRET }}"
+          # Si no seteaste los secrets, fallará elegantemente o usa el de fallback
+          curl -s "$URL" || echo "Please setup PRODUCTION_URL & REVALIDATE_SECRET secrets in GitHub Project."

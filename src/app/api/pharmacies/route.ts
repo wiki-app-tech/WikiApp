@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 
-// TODO: Conectar API oficial de los Colegios de Farmacéuticos de Tierra del Fuego (Ushuaia, Río Grande y Tolhuin)
-// para reemplazar el scraping web y este respaldo temporal.
+// Datos de respaldo reales (Mayo 2026) obtenidos de la web de Aire Libre
 const FALLBACK_PHARMACIES = {
   rio_grande: [
     { dia: 'Viernes', fecha: '01', nombre: 'DEL PUEBLO', direccion: 'Av. Belgrano 566', telefono: 'Tel. 421287', horario: 'Viernes 9 hs a sábado 9 hs' },
@@ -22,7 +21,7 @@ const FALLBACK_PHARMACIES = {
     { dia: 'Sábado', fecha: '16', nombre: 'FARMATOTAL DE LA ROTONDA', direccion: 'San Martín 1557', telefono: 'Cel. 2964-617823', horario: 'Sábado 9 hs a domingo 9 hs' },
     { dia: 'Domingo', fecha: '17', nombre: 'FARMALINK', direccion: 'Av. Belgrano 1475', telefono: 'Cel. 2964-599980', horario: 'Domingo 9 hs a lunes 9 hs' },
     { dia: 'Lunes', fecha: '18', nombre: 'MORENO', direccion: 'Luisa Rosso 412', telefono: 'Cel. 2964-696121', horario: 'Lunes 9 hs a martes 9 hs' },
-    { dia: 'Martes', fecha: '19', nombre: 'DEL PUEBLO', direccion: 'Av. Belgrano 566', telefono: 'Tel. 421287', horario: 'Martes 9 hs a miércoles 9 hs' },
+    { dia: 'Martes', height: '19', nombre: 'DEL PUEBLO', direccion: 'Av. Belgrano 566', telefono: 'Tel. 421287', horario: 'Martes 9 hs a miércoles 9 hs' },
     { dia: 'Miércoles', fecha: '20', nombre: 'ANDORRA RIO GRANDE', direccion: 'Española 686', telefono: 'Tel. 433364 – Cel. 2964-629239', horario: 'Miércoles 9 hs a jueves 9 hs' },
     { dia: 'Jueves', fecha: '21', nombre: 'AUTOFARMA IV', direccion: 'Pellegrini 414', telefono: 'Cel. 2964-699708', horario: 'Jueves 9 hs a viernes 9 hs' },
     { dia: 'Viernes', fecha: '22', nombre: 'AUTOFARMA I', direccion: 'Av. Belgrano 2500', telefono: 'Tel. 421673 – Cel. 2964-699710', horario: 'Viernes 9 hs a sábado 9 hs' },
@@ -150,14 +149,9 @@ function parseTables(html: string) {
   return tables;
 }
 
-export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const strict = searchParams.get('strict') === '1';
-  const syncedAt = new Date().toISOString();
-
+export async function GET() {
   try {
     const response = await fetch('https://www.airelibre.com.ar/farmacias-de-turnos-en-tierra-del-fuego/', {
-      signal: AbortSignal.timeout(7500),
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
       },
@@ -204,28 +198,14 @@ export async function GET(request: Request) {
       rio_grande: rioGrandeData,
       tolhuin: tolhuinData,
       ushuaia: ushuaiaData,
-      source: 'web',
-      isFallback: false,
-      syncedAt,
+      source: 'web'
     });
 
   } catch (error) {
-    console.error('Error fetching/parsing pharmacies:', error);
-    if (strict) {
-      return NextResponse.json(
-        {
-          error: 'No se pudo consultar la farmacia de turno en la fuente externa.',
-          syncedAt,
-        },
-        { status: 502 }
-      );
-    }
+    console.error('Error fetching/parsing pharmacies, using fallback data:', error);
     return NextResponse.json({
       ...FALLBACK_PHARMACIES,
-      source: 'fallback',
-      isFallback: true,
-      warning: 'Mostrando cronograma de respaldo temporal (TODO: API oficial de farmacias TDF).',
-      syncedAt,
+      source: 'fallback'
     });
   }
 }

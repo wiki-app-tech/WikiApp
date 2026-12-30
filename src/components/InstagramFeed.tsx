@@ -89,9 +89,9 @@ const PLATFORM_META: Record<
   oficiales: {
     label: 'Oficial / TDF',
     shortLabel: 'OFICIAL',
-    badgeClass: 'bg-[var(--color-brand)] text-white border-white/20',
-    activeTabClass: 'bg-[var(--color-brand)] text-white shadow-sm',
-    dotClass: 'bg-[var(--color-brand)]',
+    badgeClass: 'bg-[#0f4c81]/95 text-white border-sky-300/30',
+    activeTabClass: 'bg-[#0f4c81] text-white shadow-sm',
+    dotClass: 'bg-[#0f4c81]',
   },
 };
 
@@ -453,7 +453,7 @@ export default function InstagramFeed({
             initial={{ opacity: 0, y: -12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -12 }}
-            className="fixed top-20 left-1/2 -translate-x-1/2 z-50 bg-[var(--color-brand)] text-white text-xs font-bold px-4 py-2 rounded-full shadow-xl flex items-center gap-2 border border-white/20"
+            className="fixed top-20 left-1/2 -translate-x-1/2 z-50 bg-[#0f4c81] text-white text-xs font-bold px-4 py-2 rounded-full shadow-xl flex items-center gap-2 border border-white/20"
           >
             <Radio className="w-3.5 h-3.5 animate-pulse" />
             <span>{liveToast}</span>
@@ -464,7 +464,7 @@ export default function InstagramFeed({
       {/* 1. HEADER PRINCIPAL */}
       <header className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 bg-surface-elevated border border-border-subtle rounded-2xl p-4 sm:p-5 shadow-xs">
         <div className="flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-[var(--color-brand)] via-[var(--color-accent)] to-[var(--color-brand)] p-[2px] shadow-md shrink-0">
+          <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-[#0f4c81] via-indigo-500 to-sky-500 p-[2px] shadow-md shrink-0">
             <div className="w-full h-full bg-surface-elevated rounded-[14px] flex items-center justify-center">
               <Share2 className="w-5 h-5 text-indigo-600" />
             </div>
@@ -491,7 +491,7 @@ export default function InstagramFeed({
             type="button"
             onClick={() => syncSocialFeeds(false, true)}
             disabled={isRefreshing}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-border-subtle hover:border-[var(--color-brand)]/40 text-text-primary bg-surface-sunken/50 hover:bg-surface-sunken active:scale-95 transition-all cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-border-subtle hover:border-[#0f4c81]/40 text-text-primary bg-surface-sunken/50 hover:bg-surface-sunken active:scale-95 transition-all cursor-pointer"
             title="Buscar nuevas publicaciones en todas las plataformas"
           >
             <RefreshCw className={`w-3.5 h-3.5 text-rose-500 ${isRefreshing ? 'animate-spin' : ''}`} />
@@ -501,7 +501,7 @@ export default function InstagramFeed({
           <button
             type="button"
             onClick={() => setShowAddModal(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[var(--color-brand)] hover:bg-[var(--color-brand-hover)] text-white active:scale-95 transition-all shadow-xs cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#0f4c81] hover:bg-[#0c3b66] text-white active:scale-95 transition-all shadow-xs cursor-pointer"
           >
             <PlusCircle className="w-3.5 h-3.5" />
             <span>Publicar / Sincronizar</span>
@@ -571,7 +571,7 @@ export default function InstagramFeed({
             placeholder="Buscar cuenta, plataforma o tema..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-8 py-2 rounded-xl text-xs bg-surface-elevated border border-border-subtle text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-[var(--color-brand)]/30 transition-all"
+            className="w-full pl-9 pr-8 py-2 rounded-xl text-xs bg-surface-elevated border border-border-subtle text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-[#0f4c81]/30 transition-all"
           />
           {searchQuery && (
             <button
@@ -595,7 +595,7 @@ export default function InstagramFeed({
           }}
           className={`px-3 py-1 rounded-xl text-[11px] font-bold whitespace-nowrap transition-all cursor-pointer border ${
             selectedAccount === 'all'
-              ? 'bg-[var(--color-brand)]/10 border-[var(--color-brand)]/40 text-[var(--color-brand)]'
+              ? 'bg-[#0f4c81]/10 border-[#0f4c81]/40 text-[#0f4c81]'
               : 'bg-surface-elevated border-border-subtle text-text-secondary hover:border-slate-300'
           }`}
         >
@@ -659,7 +659,7 @@ export default function InstagramFeed({
                   } ${
                     isNewest
                       ? 'border-rose-500/50 ring-1 ring-rose-500/20'
-                      : 'border-border-subtle hover:border-[var(--color-brand)]/50 dark:hover:border-sky-400/50'
+                      : 'border-border-subtle hover:border-[#0f4c81]/50 dark:hover:border-sky-400/50'
                   }`}
                 >
                   <div className="flex flex-col flex-1 min-h-0">
@@ -707,7 +707,7 @@ export default function InstagramFeed({
                         </div>
                       )}
 
-                      <h3 className="text-[14px] font-bold text-text-primary group-hover:text-[var(--color-brand)] dark:group-hover:text-sky-400 leading-snug line-clamp-3 transition-colors">
+                      <h3 className="text-[14px] font-bold text-text-primary group-hover:text-[#0f4c81] dark:group-hover:text-sky-400 leading-snug line-clamp-3 transition-colors">
                         {art.title}
                       </h3>
 
@@ -806,7 +806,7 @@ export default function InstagramFeed({
                         target="_blank"
                         rel="noopener noreferrer"
                         onClick={(e) => e.stopPropagation()}
-                        className="p-1.5 rounded-lg text-text-tertiary hover:text-[var(--color-brand)] dark:hover:text-sky-400 hover:bg-surface-sunken transition-colors"
+                        className="p-1.5 rounded-lg text-text-tertiary hover:text-[#0f4c81] dark:hover:text-sky-400 hover:bg-surface-sunken transition-colors"
                         title="Abrir publicación original"
                         aria-label="Abrir publicación original"
                       >
@@ -828,7 +828,7 @@ export default function InstagramFeed({
               <button
                 type="button"
                 onClick={onScrollToTop}
-                className="inline-flex items-center gap-2 px-5 py-2.5 bg-[var(--color-brand)] hover:bg-[var(--color-brand-hover)] text-white rounded-full text-xs font-bold uppercase tracking-wider shadow-md hover:shadow-lg transition-all active:scale-95 cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#0f4c81] hover:bg-[#0c3b66] text-white rounded-full text-xs font-bold uppercase tracking-wider shadow-md hover:shadow-lg transition-all active:scale-95 cursor-pointer"
               >
                 <ArrowUp className="w-4 h-4" />
                 <span>Volver al inicio</span>
@@ -968,7 +968,7 @@ export default function InstagramFeed({
                       href={selectedPost.link}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--color-brand)] hover:bg-[var(--color-brand-hover)] text-white text-xs font-bold transition-colors"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0f4c81] hover:bg-[#0c3b66] text-white text-xs font-bold transition-colors"
                     >
                       <span>Ver publicación original</span>
                       <ExternalLink className="w-3.5 h-3.5" />
@@ -994,7 +994,7 @@ export default function InstagramFeed({
             >
               <div className="flex items-center justify-between border-b border-border-subtle pb-4">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-[var(--color-brand)] via-[var(--color-accent)] to-[var(--color-brand)] p-[2px] shadow-sm">
+                  <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-[#0f4c81] via-indigo-500 to-sky-500 p-[2px] shadow-sm">
                     <div className="w-full h-full bg-surface-elevated rounded-[14px] flex items-center justify-center">
                       <Share2 className="w-5 h-5 text-indigo-600" />
                     </div>
@@ -1031,7 +1031,7 @@ export default function InstagramFeed({
                     <select
                       value={postAccount}
                       onChange={(e) => setPostAccount(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl text-xs bg-surface-sunken border border-border-subtle text-text-primary focus:outline-none focus:ring-2 focus:ring-[var(--color-brand)]/30"
+                      className="w-full px-3.5 py-2.5 rounded-xl text-xs bg-surface-sunken border border-border-subtle text-text-primary focus:outline-none focus:ring-2 focus:ring-[#0f4c81]/30"
                     >
                       <optgroup label="Instagram & Cuentas TDF">
                         <option value="findelmundo.gob.ar">@findelmundo.gob.ar (Gobierno TDF)</option>
@@ -1068,7 +1068,7 @@ export default function InstagramFeed({
                       placeholder="Ej: Nuevo operativo de seguridad vial en Ruta 3"
                       value={postTitle}
                       onChange={(e) => setPostTitle(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl text-xs bg-surface-sunken border border-border-subtle text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-[var(--color-brand)]/30"
+                      className="w-full px-3.5 py-2.5 rounded-xl text-xs bg-surface-sunken border border-border-subtle text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-[#0f4c81]/30"
                     />
                   </div>
 
@@ -1079,7 +1079,7 @@ export default function InstagramFeed({
                       placeholder="Escribí el contenido del posteo..."
                       value={postDescription}
                       onChange={(e) => setPostDescription(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl text-xs bg-surface-sunken border border-border-subtle text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-[var(--color-brand)]/30 resize-none"
+                      className="w-full px-3.5 py-2.5 rounded-xl text-xs bg-surface-sunken border border-border-subtle text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-[#0f4c81]/30 resize-none"
                     />
                   </div>
 
@@ -1090,7 +1090,7 @@ export default function InstagramFeed({
                       placeholder="https://..."
                       value={postThumbnail}
                       onChange={(e) => setPostThumbnail(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl text-xs bg-surface-sunken border border-border-subtle text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-[var(--color-brand)]/30"
+                      className="w-full px-3.5 py-2.5 rounded-xl text-xs bg-surface-sunken border border-border-subtle text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-[#0f4c81]/30"
                     />
                   </div>
 
@@ -1098,7 +1098,7 @@ export default function InstagramFeed({
                     <button
                       type="submit"
                       disabled={isSubmittingPost || !postTitle.trim()}
-                      className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold bg-[var(--color-brand)] hover:bg-[var(--color-brand-hover)] text-white shadow-sm disabled:opacity-50 transition-all active:scale-95 cursor-pointer"
+                      className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold bg-[#0f4c81] hover:bg-[#0c3b66] text-white shadow-sm disabled:opacity-50 transition-all active:scale-95 cursor-pointer"
                     >
                       {isSubmittingPost ? (
                         <>
